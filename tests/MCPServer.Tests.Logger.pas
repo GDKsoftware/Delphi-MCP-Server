@@ -49,6 +49,24 @@ type
 
     [Test]
     procedure ExternalText_CutInsideSurrogatePair_DropsTheHalfPair;
+
+    [Test]
+    procedure ExternalText_C1ControlsAndLineSeparators_BecomeSpaces;
+
+    [Test]
+    procedure ExternalText_BidiControls_BecomeSpaces;
+
+    [Test]
+    procedure ExternalText_ZeroWidthAndFillerCharacters_BecomeSpaces;
+
+    [Test]
+    procedure ExternalText_TagCharacterOutsideBmp_BecomesOneSpace;
+
+    [Test]
+    procedure ExternalText_LoneSurrogate_BecomesSpace;
+
+    [Test]
+    procedure ExternalText_VisibleNonAsciiText_IsUnchanged;
   end;
 
   [TestFixture]
@@ -207,6 +225,62 @@ begin
   const Actual = TLogger.ExternalText(Straddling);
 
   Assert.AreEqual(Expected, Actual);
+end;
+
+procedure TLoggerExternalTextTests.ExternalText_C1ControlsAndLineSeparators_BecomeSpaces;
+begin
+  const Forged = 'ping'#$0085'next'#$009B'csi'#$2028'line'#$2029'paragraph';
+
+  const Actual = TLogger.ExternalText(Forged);
+
+  Assert.AreEqual('ping next csi line paragraph', Actual);
+end;
+
+procedure TLoggerExternalTextTests.ExternalText_BidiControls_BecomeSpaces;
+begin
+  const Disguised = 'a'#$202E'b'#$2066'c'#$2069'd'#$200F'e'#$061C'f';
+
+  const Actual = TLogger.ExternalText(Disguised);
+
+  Assert.AreEqual('a b c d e f', Actual);
+end;
+
+procedure TLoggerExternalTextTests.ExternalText_ZeroWidthAndFillerCharacters_BecomeSpaces;
+begin
+  const Hidden = 'get'#$200B'_'#$FEFF'time'#$3164'v'#$FE0F'1'#$00AD'2';
+
+  const Actual = TLogger.ExternalText(Hidden);
+
+  Assert.AreEqual('get _ time v 1 2', Actual);
+end;
+
+procedure TLoggerExternalTextTests.ExternalText_TagCharacterOutsideBmp_BecomesOneSpace;
+begin
+  const TagLatinCapitalA = #$DB40#$DC41;
+  const Smuggled = 'tool' + TagLatinCapitalA + 'name';
+
+  const Actual = TLogger.ExternalText(Smuggled);
+
+  Assert.AreEqual('tool name', Actual);
+end;
+
+procedure TLoggerExternalTextTests.ExternalText_LoneSurrogate_BecomesSpace;
+begin
+  const Broken = 'a'#$D800'b'#$DC00'c';
+
+  const Actual = TLogger.ExternalText(Broken);
+
+  Assert.AreEqual('a b c', Actual);
+end;
+
+procedure TLoggerExternalTextTests.ExternalText_VisibleNonAsciiText_IsUnchanged;
+begin
+  const GrinningFace = #$D83D#$DE00;
+  const Visible = 'caf'#$00E9' Z'#$00FC'rich '#$65E5#$672C' ' + GrinningFace;
+
+  const Actual = TLogger.ExternalText(Visible);
+
+  Assert.AreEqual(Visible, Actual);
 end;
 
 { TLoggerDebugJsonTests }

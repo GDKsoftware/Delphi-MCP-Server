@@ -491,7 +491,9 @@ begin
   if Task.IsCancelled then
     Exit;
 
-  TLogger.Error(Format(MESSAGE_TASK_WORK_FAILED, [Task.TaskId, Error.Message]));
+  const LoggedReason = TLogger.ExternalText(Error.Message);
+  TLogger.Error(Format(MESSAGE_TASK_WORK_FAILED, [Task.TaskId, LoggedReason]));
+
   const IsProtocolError = (Error is EMCPError);
   if IsProtocolError then
   begin
