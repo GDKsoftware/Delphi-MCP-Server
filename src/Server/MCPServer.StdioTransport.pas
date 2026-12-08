@@ -406,7 +406,10 @@ begin
           ProcessQueued(Message);
         except
           on E: Exception do
-            TLogger.Error(Format('Error processing stdio subscription: %s', [E.Message]));
+          begin
+            const LoggedReason = TLogger.ExternalText(E.Message);
+            TLogger.Error(Format('Error processing stdio subscription: %s', [LoggedReason]));
+          end;
         end;
       finally
         AtomicDecrement(FListeners);

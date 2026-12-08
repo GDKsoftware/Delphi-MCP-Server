@@ -46,6 +46,12 @@ type
     class function GetUseStdErr: Boolean; static;
     class function GetStdoutReserved: Boolean; static;
 
+    class function ReplaceInvisibleCharacters(const Text: string): string; static;
+    class function CodeUnitCount(const Text: string; const Index: Integer): Integer; static;
+    class function CodePointAt(const Text: string; const Index, CodeUnits: Integer): UCS4Char; static;
+    class function IsInvisible(const CodePoint: UCS4Char): Boolean; static;
+    class function IsDefaultIgnorable(const CodePoint: UCS4Char): Boolean; static;
+
     constructor CreateInstance;
     procedure DoWriteLog(const Level: TLogLevel; const Message: string);
     procedure EnsureLogFile;
@@ -95,15 +101,42 @@ uses
   {$ENDIF}
   System.Character;
 
+type
+  TCodePointRange = record
+    First: UCS4Char;
+    Last: UCS4Char;
+  end;
+
 const
   LOG_LEVEL_NAMES: array[TLogLevel] of string = ('DEBUG', 'INFO', 'WARN', 'ERROR');
   LOG_LEVEL_COLORS: array[TLogLevel] of Word = (7, 15, 14, 12);
   MAX_EXTERNAL_TEXT_LENGTH = 200;
   EXTERNAL_TEXT_CUT_FORMAT = '%s... <cut, %d characters>';
   CAPTIONED_FORMAT = '%s: %s';
-  CONTROL_CHARACTER_REPLACEMENT = ' ';
-  FIRST_PRINTABLE_CHARACTER = ' ';
-  DELETE_CHARACTER = #127;
+  INVISIBLE_CHARACTER_REPLACEMENT = ' ';
+  INVISIBLE_CATEGORIES = [TUnicodeCategory.ucControl,
+                          TUnicodeCategory.ucFormat,
+                          TUnicodeCategory.ucSurrogate,
+                          TUnicodeCategory.ucLineSeparator,
+                          TUnicodeCategory.ucParagraphSeparator];
+  DEFAULT_IGNORABLE_RANGES: array[0..16] of TCodePointRange = (
+    (First: $00AD;  Last: $00AD),
+    (First: $034F;  Last: $034F),
+    (First: $061C;  Last: $061C),
+    (First: $115F;  Last: $1160),
+    (First: $17B4;  Last: $17B5),
+    (First: $180B;  Last: $180F),
+    (First: $200B;  Last: $200F),
+    (First: $202A;  Last: $202E),
+    (First: $2060;  Last: $206F),
+    (First: $3164;  Last: $3164),
+    (First: $FE00;  Last: $FE0F),
+    (First: $FEFF;  Last: $FEFF),
+    (First: $FFA0;  Last: $FFA0),
+    (First: $FFF0;  Last: $FFF8),
+    (First: $1BCA0; Last: $1BCA3),
+    (First: $1D173; Last: $1D17A),
+    (First: $E0000; Last: $E0FFF));
 
 { TLogger }
 
@@ -374,16 +407,82 @@ begin
       Dec(KeptLength);
   end;
 
-  Result := Value.Substring(0, KeptLength);
-  for var Index := Low(Result) to High(Result) do
-  begin
-    const IsControlCharacter = ((Result[Index] < FIRST_PRINTABLE_CHARACTER) or (Result[Index] = DELETE_CHARACTER));
-    if IsControlCharacter then
-      Result[Index] := CONTROL_CHARACTER_REPLACEMENT;
-  end;
+  const Kept = Value.Substring(0, KeptLength);
+  Result := ReplaceInvisibleCharacters(Kept);
 
   if IsCut then
     Result := Format(EXTERNAL_TEXT_CUT_FORMAT, [Result, Length(Value)]);
+end;
+
+class function TLogger.ReplaceInvisibleCharacters(const Text: string): string;
+begin
+  const Builder = TStringBuilder.Create(Text.Length);
+  try
+    var Index := 0;
+    while Index < Text.Length do
+    begin
+      const CodeUnits = CodeUnitCount(Text, Index);
+      const CodePoint = CodePointAt(Text, Index, CodeUnits);
+      const ShouldReplace = IsInvisible(CodePoint);
+      if ShouldReplace then
+        Builder.Append(INVISIBLE_CHARACTER_REPLACEMENT)
+      else
+        Builder.Append(Text, Index, CodeUnits);
+      Inc(Index, CodeUnits);
+    end;
+
+    Result := Builder.ToString;
+  finally
+    Builder.Free;
+  end;
+end;
+
+class function TLogger.CodeUnitCount(const Text: string; const Index: Integer): Integer;
+begin
+  const HasNext = (Index + 1 < Text.Length);
+  if not HasNext then
+    Exit(1);
+
+  const Current = Text.Chars[Index];
+  const Following = Text.Chars[Index + 1];
+  const IsPair = (Current.IsHighSurrogate and Following.IsLowSurrogate);
+  if IsPair then
+    Exit(2);
+
+  Result := 1;
+end;
+
+class function TLogger.CodePointAt(const Text: string; const Index, CodeUnits: Integer): UCS4Char;
+begin
+  const Current = Text.Chars[Index];
+  const IsPair = (CodeUnits = 2);
+  if IsPair then
+  begin
+    const Following = Text.Chars[Index + 1];
+    const Combined = Char.ConvertToUtf32(Current, Following);
+    Exit(Combined);
+  end;
+
+  Result := UCS4Char(Current);
+end;
+
+class function TLogger.IsInvisible(const CodePoint: UCS4Char): Boolean;
+begin
+  const Category = Char.GetUnicodeCategory(CodePoint);
+  const HasInvisibleCategory = (Category in INVISIBLE_CATEGORIES);
+  Result := (HasInvisibleCategory or IsDefaultIgnorable(CodePoint));
+end;
+
+class function TLogger.IsDefaultIgnorable(const CodePoint: UCS4Char): Boolean;
+begin
+  for var Range in DEFAULT_IGNORABLE_RANGES do
+  begin
+    const IsInRange = ((CodePoint >= Range.First) and (CodePoint <= Range.Last));
+    if IsInRange then
+      Exit(True);
+  end;
+
+  Result := False;
 end;
 
 class function TLogger.GetLogToConsole: Boolean;
