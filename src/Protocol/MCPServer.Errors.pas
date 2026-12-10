@@ -33,6 +33,7 @@ type
     class function ResourceNotFound(const Uri: string; Era: TMCPProtocolEra): EMCPError;
     class function InsufficientScope(const Scope: string): EMCPError;
     function RequiredScope: string;
+    function IsClientError: Boolean;
 
     property Code: Integer read FCode;
     property Data: TJSONValue read FData;
@@ -158,6 +159,23 @@ begin
   Result := '';
   if Data is TJSONObject then
     Result := TJSONObject(Data).GetValue<string>(KEY_REQUIRED_SCOPE, '');
+end;
+
+function EMCPError.IsClientError: Boolean;
+begin
+  case FCode of
+    JSONRPC_PARSE_ERROR,
+    JSONRPC_INVALID_REQUEST,
+    JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_INVALID_PARAMS,
+    MCP_ERROR_HEADER_MISMATCH,
+    MCP_ERROR_MISSING_REQUIRED_CLIENT_CAPABILITY,
+    MCP_ERROR_UNSUPPORTED_PROTOCOL_VERSION,
+    MCP_ERROR_RESOURCE_NOT_FOUND_LEGACY:
+      Result := True;
+  else
+    Result := False;
+  end;
 end;
 
 class function EMCPError.InsufficientScope(const Scope: string): EMCPError;

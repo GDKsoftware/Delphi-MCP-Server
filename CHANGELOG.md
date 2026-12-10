@@ -341,6 +341,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A request the server rejects because of the request itself is logged as a warning, `Request rejected (<code>): <message>`, instead of as an error: parse error (`-32700`), invalid request (`-32600`), method not found (`-32601`), invalid params (`-32602`), `HeaderMismatch` (`-32020`), `MissingRequiredClientCapability` (`-32021`), `UnsupportedProtocolVersion` (`-32022`) and the legacy resource not found (`-32002`). An internal error (`-32603`) and any other code are still logged as `[ERROR] Error processing request`. `EMCPError.IsClientError` makes that decision.
 - `tests\golden\legacy\tools-list.json` and `tests\golden\modern\tools-list.json`
   list the seven task example tools.
 - The random bytes that sign `requestState` come from `MCPServer.SecureRandom`,

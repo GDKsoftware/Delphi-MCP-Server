@@ -10,6 +10,7 @@ uses
   MCPServer.Settings,
   MCPServer.RequestContext,
   MCPServer.JsonRpcProcessor,
+  MCPServer.Tests.Support,
   MCPServer.Tests.Harness;
 
 type
@@ -46,6 +47,58 @@ type
   public
     constructor Create(const Owner: TCountingManager);
     destructor Destroy; override;
+  end;
+
+  TFailingManager = class(TInterfacedObject, IMCPCapabilityManager)
+  public
+    function GetCapabilityName: string;
+    function HandlesMethod(const Method: string): Boolean;
+    function ExecuteMethod(const Method: string; const Params: TJSONObject): TValue;
+  end;
+
+  [TestFixture]
+  TProcessorLogLevelTests = class
+  private
+    FProcessor: TMCPJsonRpcProcessor;
+    FLog: TMCPTestLogWatch;
+    procedure AssertErrorCode(const Body: string; const ExpectedCode: Integer);
+    procedure AssertLoggedAsRejection(const Code: Integer);
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+
+    [Test]
+    [TestCase('-32601 prompts/list on a server without prompts', '{"jsonrpc":"2.0","id":1,"method":"prompts/list"}|-32601', '|')]
+    [TestCase('-32600 jsonrpc 1.0', '{"jsonrpc":"1.0","id":1,"method":"tools/list"}|-32600', '|')]
+    [TestCase('-32600 jsonrpc missing', '{"id":1,"method":"tools/list"}|-32600', '|')]
+    [TestCase('-32602 params not an object', '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":[]}|-32602', '|')]
+    procedure ClientError_IsLoggedAsWarning(const RequestJson: string; const ExpectedCode: Integer);
+
+    [Test]
+    procedure HeaderMismatch_IsLoggedAsWarning;
+
+    [Test]
+    procedure ServerFault_IsLoggedAsError;
+  end;
+
+  [TestFixture]
+  TClientErrorTests = class
+  public
+    [Test]
+    [TestCase('parse error', '-32700,True')]
+    [TestCase('invalid request', '-32600,True')]
+    [TestCase('method not found', '-32601,True')]
+    [TestCase('invalid params', '-32602,True')]
+    [TestCase('header mismatch', '-32020,True')]
+    [TestCase('missing required client capability', '-32021,True')]
+    [TestCase('unsupported protocol version', '-32022,True')]
+    [TestCase('legacy resource not found', '-32002,True')]
+    [TestCase('internal error', '-32603,False')]
+    [TestCase('implementation-defined server error', '-32000,False')]
+    [TestCase('application error', '1,False')]
+    procedure IsClientError_PerCode_SaysWhetherTheRequestCausedIt(const Code: Integer; const Expected: Boolean);
   end;
 
   [TestFixture]
@@ -144,6 +197,12 @@ uses
 
 const
   META = '"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}';
+  FAILING_METHOD = 'probe/fail';
+  FAILING_MESSAGE = 'the probe failed';
+  LOGGED_ANY_REJECTION = '[WARN ] Request rejected';
+  LOGGED_REJECTION = LOGGED_ANY_REJECTION + ' (%d): ';
+  LOGGED_SERVER_FAULT = '[ERROR] Error processing request: ';
+  CLASSIFIED_MESSAGE = 'classified error';
 
 { TProbeManager }
 
@@ -205,6 +264,104 @@ destructor TTrackedResult.Destroy;
 begin
   FOwner.ResultReleased;
   inherited;
+end;
+
+{ TFailingManager }
+
+function TFailingManager.GetCapabilityName: string;
+begin
+  Result := 'failing';
+end;
+
+function TFailingManager.HandlesMethod(const Method: string): Boolean;
+begin
+  Result := (Method = FAILING_METHOD);
+end;
+
+function TFailingManager.ExecuteMethod(const Method: string; const Params: TJSONObject): TValue;
+begin
+  raise EInvalidOpException.Create(FAILING_MESSAGE);
+end;
+
+{ TProcessorLogLevelTests }
+
+procedure TProcessorLogLevelTests.Setup;
+begin
+  const Failing: IMCPCapabilityManager = TFailingManager.Create;
+  const Registry: IMCPManagerRegistry = TMCPManagerRegistry.Create;
+  Registry.RegisterManager(Failing);
+  FProcessor := TMCPJsonRpcProcessor.Create(Registry);
+  FLog := TMCPTestLogWatch.Create;
+end;
+
+procedure TProcessorLogLevelTests.TearDown;
+begin
+  FLog.Free;
+  FProcessor.Free;
+end;
+
+procedure TProcessorLogLevelTests.ClientError_IsLoggedAsWarning(const RequestJson: string; const ExpectedCode: Integer);
+begin
+  const Outcome = FProcessor.ProcessRequestEx(RequestJson, TMCPTransportHints.None);
+
+  AssertErrorCode(Outcome.Body, ExpectedCode);
+  AssertLoggedAsRejection(ExpectedCode);
+end;
+
+procedure TProcessorLogLevelTests.HeaderMismatch_IsLoggedAsWarning;
+begin
+  const Hints = TMCPTransportHints.ForHttp(True, MCP_LATEST_PROTOCOL_VERSION);
+  const RequestJson = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":' +
+                      '{"io.modelcontextprotocol/protocolVersion":"2025-06-18","io.modelcontextprotocol/clientCapabilities":{}}}}';
+
+  const Outcome = FProcessor.ProcessRequestEx(RequestJson, Hints);
+
+  Assert.AreEqual(400, Outcome.HttpStatus);
+  AssertErrorCode(Outcome.Body, MCP_ERROR_HEADER_MISMATCH);
+  AssertLoggedAsRejection(MCP_ERROR_HEADER_MISMATCH);
+end;
+
+procedure TProcessorLogLevelTests.ServerFault_IsLoggedAsError;
+begin
+  const RequestJson = Format('{"jsonrpc":"2.0","id":1,"method":"%s"}', [FAILING_METHOD]);
+
+  const Outcome = FProcessor.ProcessRequestEx(RequestJson, TMCPTransportHints.None);
+
+  AssertErrorCode(Outcome.Body, JSONRPC_INTERNAL_ERROR);
+  Assert.AreEqual(1, FLog.CountOf(LOGGED_SERVER_FAULT + FAILING_MESSAGE), 'a server fault is logged as an error');
+  Assert.AreEqual(0, FLog.CountOf(LOGGED_ANY_REJECTION), 'a server fault is not logged as a warning');
+end;
+
+procedure TProcessorLogLevelTests.AssertErrorCode(const Body: string; const ExpectedCode: Integer);
+begin
+  const Response = TMCPTestJson.ParseObject(Body);
+  try
+    Assert.AreEqual(ExpectedCode, Response.GetValue<Integer>('error.code'), Body);
+  finally
+    Response.Free;
+  end;
+end;
+
+procedure TProcessorLogLevelTests.AssertLoggedAsRejection(const Code: Integer);
+begin
+  const RejectionLine = Format(LOGGED_REJECTION, [Code]);
+  Assert.AreEqual(1, FLog.CountOf(RejectionLine), 'a client error is logged once as a warning');
+  Assert.AreEqual(0, FLog.CountOf(LOGGED_SERVER_FAULT), 'a client error is not logged as an error');
+end;
+
+{ TClientErrorTests }
+
+procedure TClientErrorTests.IsClientError_PerCode_SaysWhetherTheRequestCausedIt(const Code: Integer;
+  const Expected: Boolean);
+begin
+  const Error = EMCPError.Create(Code, CLASSIFIED_MESSAGE);
+  try
+    const Actual = Error.IsClientError;
+
+    Assert.AreEqual(Expected, Actual);
+  finally
+    Error.Free;
+  end;
 end;
 
 { TProcessorTests }

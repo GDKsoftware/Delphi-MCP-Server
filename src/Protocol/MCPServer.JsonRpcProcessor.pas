@@ -77,6 +77,7 @@ type
     procedure CheckResultTypeDeclared(const ResultObject: TJSONObject; const Context: IMCPRequestContext);
     function StatusForError(Era: TMCPProtocolEra; const Error: EMCPError): Integer;
     function ErrorResult(Era: TMCPProtocolEra; const RequestId: TMCPRequestId; const Error: EMCPError): TMCPProcessResult;
+    procedure LogError(const Error: EMCPError);
     function ExceptionToError(Era: TMCPProtocolEra; const E: Exception): EMCPError;
   public
     constructor Create(ManagerRegistry: IMCPManagerRegistry); overload;
@@ -131,6 +132,8 @@ const
   MESSAGE_REQUEST_WITHOUT_ID = 'Ignored %s: it is a request method and arrived without an id';
   MESSAGE_NOTIFICATION_RECEIVED = 'Notification received: %s';
   MESSAGE_NOTIFICATION_FAILED = 'Notification %s failed: %s';
+  MESSAGE_REQUEST_REJECTED = 'Request rejected (%d): %s';
+  MESSAGE_REQUEST_FAILED = 'Error processing request: %s';
 
 { TMCPJsonRpcProcessor }
 
@@ -760,8 +763,7 @@ end;
 function TMCPJsonRpcProcessor.ErrorResult(Era: TMCPProtocolEra; const RequestId: TMCPRequestId;
   const Error: EMCPError): TMCPProcessResult;
 begin
-  const LoggedMessage = TLogger.ExternalText(Error.Message);
-  TLogger.Error('Error processing request: %s', [LoggedMessage]);
+  LogError(Error);
   var RequiredScope := '';
   const IsHttpStatusForbidden = (Error.HttpStatus = HTTP_STATUS_FORBIDDEN);
   if IsHttpStatusForbidden then
@@ -789,6 +791,15 @@ begin
   Result.IsNotification := False;
   Result.Cancelled := False;
   Result.RequiredScope := RequiredScope;
+end;
+
+procedure TMCPJsonRpcProcessor.LogError(const Error: EMCPError);
+begin
+  const LoggedMessage = TLogger.ExternalText(Error.Message);
+  if Error.IsClientError then
+    TLogger.Warning(MESSAGE_REQUEST_REJECTED, [Error.Code, LoggedMessage])
+  else
+    TLogger.Error(MESSAGE_REQUEST_FAILED, [LoggedMessage]);
 end;
 
 function TMCPJsonRpcProcessor.ExceptionToError(Era: TMCPProtocolEra; const E: Exception): EMCPError;
