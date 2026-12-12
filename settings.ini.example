@@ -63,6 +63,11 @@ AuthorizationServers=
 ; Canonical URI of this server as bound into token audiences (RFC 8707).
 ; Empty = <Protocol>://<Host>:<Port><Endpoint>
 ResourceUri=
+; URL sent as resource_metadata in the WWW-Authenticate challenge (RFC 9728).
+; Empty = derived from ResourceUri: its origin, then
+; /.well-known/oauth-protected-resource, then its path. Set it when the
+; metadata is published at another address; the server does not serve it there.
+ResourceMetadataUrl=
 ; Scopes clients may ask for, comma-separated, published in the metadata
 ScopesSupported=
 
