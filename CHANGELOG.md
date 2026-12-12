@@ -7,6 +7,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `[Auth] ResourceMetadataUrl` sets the `resource_metadata` URL of the
+  `WWW-Authenticate` challenge explicitly, for metadata published at another
+  address than the one derived from `ResourceUri`. Empty keeps the derived
+  URL.
 - `conformance.bat` / `conformance.ps1` run the MCP conformance suite against
   a build of the server (active suite plus the tasks scenarios), with
   `conformance-baseline.yml` listing the known failures: `logging/setLevel`,

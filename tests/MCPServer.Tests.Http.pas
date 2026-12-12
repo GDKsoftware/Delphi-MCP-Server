@@ -163,6 +163,9 @@ type
     procedure Auth_MissingToken_WithResourceUri_ChallengePointsAtPublicMetadata;
 
     [Test]
+    procedure Auth_MissingToken_WithResourceMetadataUrl_ChallengeUsesExplicitUrl;
+
+    [Test]
     procedure Auth_WrongToken_Is401_InvalidToken;
 
     [Test]
@@ -204,6 +207,7 @@ const
   STATIC_TOKEN = 's3cret';
   NESTED_RESOURCE_URI = 'https://catalog.example/tenant/mcp';
   NESTED_METADATA_PATH = '/.well-known/oauth-protected-resource/tenant/mcp';
+  EXPLICIT_METADATA_URL = 'https://metadata.example/.well-known/oauth-protected-resource/catalog';
   CHALLENGE_HEADER = 'WWW-Authenticate';
   RESOURCE_MEMBER = 'resource';
   HTTP_GET = 'GET';
@@ -771,6 +775,20 @@ begin
   Assert.AreEqual(401, Reply.Status);
   Assert.AreEqual('Bearer resource_metadata="https://catalog.example/.well-known/oauth-protected-resource/tenant/mcp"',
                   Challenge);
+end;
+
+procedure THttpTransportTests.Auth_MissingToken_WithResourceMetadataUrl_ChallengeUsesExplicitUrl;
+begin
+  FSettings.AuthorizationServers := AUTHORIZATION_SERVER;
+  FSettings.ResourceUri          := NESTED_RESOURCE_URI;
+  FSettings.ResourceMetadataUrl  := Format('  %s  ', [EXPLICIT_METADATA_URL]);
+  FServer.Authorizer             := TMCPStaticBearerAuthorizer.Create([STATIC_TOKEN]);
+
+  const Reply = Post(LEGACY_PING, []);
+
+  const Challenge = Reply.Header(CHALLENGE_HEADER);
+  Assert.AreEqual(401, Reply.Status);
+  Assert.AreEqual(Format('Bearer resource_metadata="%s"', [EXPLICIT_METADATA_URL]), Challenge);
 end;
 
 procedure THttpTransportTests.Auth_WrongToken_Is401_InvalidToken;

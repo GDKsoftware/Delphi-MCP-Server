@@ -645,6 +645,11 @@ begin
   if not Assigned(FSettings) or (Length(FSettings.AuthorizationServerList) = 0) then
     Exit;
 
+  const ExplicitMetadataUrl = FSettings.ResourceMetadataUrl.Trim;
+  const HasExplicitMetadataUrl = (ExplicitMetadataUrl <> '');
+  if HasExplicitMetadataUrl then
+    Exit(ExplicitMetadataUrl);
+
   const PublicResourceUri = ConfiguredResourceUri;
   const PublicMetadataUrl = TMCPProtectedResourceMetadata.UrlFor(PublicResourceUri);
   const HasPublicMetadataUrl = (PublicMetadataUrl <> '');
