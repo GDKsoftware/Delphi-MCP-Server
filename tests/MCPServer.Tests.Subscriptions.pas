@@ -84,6 +84,9 @@ type
     procedure Listen_WithoutSink_IsInvalidRequest;
 
     [Test]
+    procedure Listen_AtTheSubscriptionLimit_IsRefused;
+
+    [Test]
     procedure Listen_NotificationsNotObject_IsInvalidParams;
 
     [Test]
@@ -410,6 +413,25 @@ begin
     on E: EMCPError do
       Assert.AreEqual(JSONRPC_INVALID_REQUEST, E.Code);
   end;
+end;
+
+procedure TSubscriptionsTests.Listen_AtTheSubscriptionLimit_IsRefused;
+begin
+  FManager.MaxSubscriptions := 1;
+  StartListen('{}');
+  WaitUntilOpen;
+
+  const Second: IMCPRequestContext = TMCPRequestContext.Create(TMCPProtocolEra.Modern, MCP_LATEST_PROTOCOL_VERSION,
+    MCP_METHOD_SUBSCRIPTIONS_LISTEN, TMCPRequestId.FromNumber(6), nil, nil, nil, FSinkRef);
+  try
+    FManager.ExecuteMethodWithContext(MCP_METHOD_SUBSCRIPTIONS_LISTEN, nil, Second).AsType<TJSONObject>.Free;
+    Assert.Fail('expected an error');
+  except
+    on E: EMCPError do
+      Assert.AreEqual(HTTP_STATUS_TOO_MANY_REQUESTS, E.HttpStatus);
+  end;
+
+  Assert.AreEqual(1, FManager.ActiveCount, 'the open subscription stays open');
 end;
 
 procedure TSubscriptionsTests.Listen_NotificationsNotObject_IsInvalidParams;

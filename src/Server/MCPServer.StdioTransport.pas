@@ -361,7 +361,9 @@ begin
           on E: Exception do
           begin
             FTracker.Release(RequestId);
-            SendError(RequestId, JSONRPC_INTERNAL_ERROR, Format('Request could not be started: %s', [E.Message]));
+            const FailureText = TMCPUnexpectedFailure.TextForClient(E, Settings.ExposeExceptionMessages);
+            const ClientText = Format('Request could not be started: %s', [FailureText]);
+            SendError(RequestId, JSONRPC_INTERNAL_ERROR, ClientText);
             Exit;
           end;
         end;

@@ -45,6 +45,7 @@ type
     FLock: TCriticalSection;
     FSubscriptions: TList<IMCPSubscription>;
     FKeepAliveIntervalMs: Integer;
+    FMaxSubscriptions: Integer;
     function Snapshot: TArray<IMCPSubscription>;
     procedure Deliver(const Method, Uri: string);
     function Listen(const Params: TJSONObject; const Context: IMCPRequestContext): TValue;
@@ -73,15 +74,18 @@ type
     function ActiveCount: Integer;
 
     property KeepAliveIntervalMs: Integer read FKeepAliveIntervalMs write FKeepAliveIntervalMs;
+    property MaxSubscriptions: Integer read FMaxSubscriptions write FMaxSubscriptions;
   end;
 
 implementation
 
 uses
   MCPServer.Errors,
-  MCPServer.Logger;
+  MCPServer.Logger,
+  MCPServer.Settings;
 
 const
+  MESSAGE_SUBSCRIPTION_LIMIT = 'The server holds the maximum of %d open subscriptions';
   FILTER_TOOLS = 'toolsListChanged';
   FILTER_PROMPTS = 'promptsListChanged';
   FILTER_RESOURCES = 'resourcesListChanged';
@@ -234,6 +238,7 @@ begin
   FLock := TCriticalSection.Create;
   FSubscriptions := TList<IMCPSubscription>.Create;
   FKeepAliveIntervalMs := DEFAULT_KEEP_ALIVE_INTERVAL_MS;
+  FMaxSubscriptions := TMCPSettings.DEFAULT_MAX_SUBSCRIPTIONS;
 end;
 
 destructor TMCPSubscriptionsManager.Destroy;
@@ -342,6 +347,13 @@ procedure TMCPSubscriptionsManager.Add(const Subscription: IMCPSubscription);
 begin
   FLock.Enter;
   try
+    const IsFull = ((FMaxSubscriptions > 0) and (FSubscriptions.Count >= FMaxSubscriptions));
+    if IsFull then
+    begin
+      const Reason = Format(MESSAGE_SUBSCRIPTION_LIMIT, [FMaxSubscriptions]);
+      raise EMCPError.LimitReached(Reason);
+    end;
+
     FSubscriptions.Add(Subscription);
   finally
     FLock.Leave;

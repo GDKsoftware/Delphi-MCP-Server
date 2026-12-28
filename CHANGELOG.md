@@ -7,6 +7,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Limits on what one client can hold open, each with a settings key:
+  `[Server] ReadTimeoutMs` (60000) closes a connection that stays silent
+  while the server waits for a request or the rest of one,
+  `[Server] MaxSubscriptions` (64) bounds the open `subscriptions/listen`
+  streams and `[Tasks] MaxTasks` (1000) bounds the tasks in
+  `TMCPInMemoryTaskStore`; a request past either of the last two is
+  `-32600` with HTTP status `429` (`EMCPError.LimitReached`). `0` switches a
+  limit off. `TMCPSubscriptionsManager.MaxSubscriptions` and
+  `TMCPInMemoryTaskStore.Create(MaxTasks)` are the same limits in code.
+- `[Security] AllowUnauthenticatedNetwork` (0) and
+  `[Security] ExposeExceptionMessages` (0), see Changed.
+- `TMCPSchemaValidator.RequireValid` raises `EArgumentException` with every
+  validation error of an instance; the tool base classes share it.
 - `[Auth] ResourceMetadataUrl` sets the `resource_metadata` URL of the
   `WWW-Authenticate` challenge explicitly, for metadata published at another
   address than the one derived from `ResourceUri`. Empty keeps the derived
@@ -345,6 +358,31 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `[Server] MaxRequestBodyBytes` holds for every request body, chunked ones
+  included, and is applied while the body arrives: the server keeps nothing
+  of a body that is over the limit (`MCPServer.HttpRequestBody`), reads at
+  most twice the limit before it answers `413`, and closes the connection
+  when the body continues past that. The `Host`, `Origin` and bearer-token
+  headers are checked before the body is read; a request they refuse is
+  answered `403` or `401` when its body fits the limit and gets a closed
+  connection otherwise.
+- The HTTP server does not start on an address beyond loopback without an
+  authorizer; `Start` raises `EMCPConfigurationError`.
+  `[Security] AllowUnauthenticatedNetwork=1` starts it with a warning.
+- `[Server] MaxConnections` defaults to 256, and `0` stands for that default
+  (it was unlimited); `-1` is unlimited. `TMCPSettings.TryGetConnectionLimit`
+  gives the limit in effect.
+- The message of an exception the server did not expect stays on the
+  server: a tool result, a resource read, a failed task and a JSON-RPC
+  internal error carry the text `internal error`, and the log gets the
+  exception class and message. `EMCPError`, `EMCPToolError` and
+  `EArgumentException` texts are sent as before.
+  `[Security] ExposeExceptionMessages=1` restores the old texts.
+- `TMCPToolBase<T>` and `TMCPToolBase<T, R>` validate the arguments against
+  the generated schema, as `TMCPToolBase` and method tools do, so
+  `[SchemaMinimum]`, `[SchemaMaximum]`, `[SchemaMinLength]`,
+  `[SchemaMaxLength]`, `[SchemaPattern]` and `[SchemaEnum]` are enforced
+  before the tool runs.
 - A request the server rejects because of the request itself is logged as a warning, `Request rejected (<code>): <message>`, instead of as an error: parse error (`-32700`), invalid request (`-32600`), method not found (`-32601`), invalid params (`-32602`), `HeaderMismatch` (`-32020`), `MissingRequiredClientCapability` (`-32021`), `UnsupportedProtocolVersion` (`-32022`) and the legacy resource not found (`-32002`). An internal error (`-32603`) and any other code are still logged as `[ERROR] Error processing request`. `EMCPError.IsClientError` makes that decision.
 - `tests\golden\legacy\tools-list.json` and `tests\golden\modern\tools-list.json`
   list the seven task example tools.

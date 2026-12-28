@@ -1025,7 +1025,7 @@ begin
     ElementValue := ConvertJsonToValue(JsonElement, ElementType);
 
     if not ElementValue.IsEmpty then
-      Result.SetArrayElement(I, ElementValue);
+      Result.SetArrayElement(Integer(I), ElementValue);
   end;
 end;
 

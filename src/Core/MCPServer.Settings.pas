@@ -35,6 +35,10 @@ type
     FMaxJsonDepth: Integer;
     FMaxConnections: Integer;
     FMaxConcurrentRequests: Integer;
+    FReadTimeoutMs: Integer;
+    FMaxSubscriptions: Integer;
+    FAllowUnauthenticatedNetwork: Boolean;
+    FExposeExceptionMessages: Boolean;
     FSecurityAllowedOrigins: string;
     FAllowedHosts: string;
     FExposeDiagnosticsResources: Boolean;
@@ -49,6 +53,7 @@ type
     FMaxRunningTasks: Integer;
     FTaskTtlMs: Integer;
     FTaskPollIntervalMs: Integer;
+    FMaxTasks: Integer;
     function GetProtocol: string;
     function SplitList(const Value: string): TArray<string>;
     function GetAllowedOrigins: string;
@@ -92,11 +97,16 @@ type
     property MaxJsonDepth: Integer read FMaxJsonDepth write FMaxJsonDepth;
     property MaxConnections: Integer read FMaxConnections write FMaxConnections;
     property MaxConcurrentRequests: Integer read FMaxConcurrentRequests write FMaxConcurrentRequests;
+    property ReadTimeoutMs: Integer read FReadTimeoutMs write FReadTimeoutMs;
+    property MaxSubscriptions: Integer read FMaxSubscriptions write FMaxSubscriptions;
+    property AllowUnauthenticatedNetwork: Boolean read FAllowUnauthenticatedNetwork write FAllowUnauthenticatedNetwork;
+    property ExposeExceptionMessages: Boolean read FExposeExceptionMessages write FExposeExceptionMessages;
     property SecurityAllowedOrigins: string read FSecurityAllowedOrigins write FSecurityAllowedOrigins;
     property AllowedOrigins: string read GetAllowedOrigins;
     property AllowedHosts: string read FAllowedHosts write FAllowedHosts;
     property ExposeDiagnosticsResources: Boolean read FExposeDiagnosticsResources write FExposeDiagnosticsResources;
     function AllowedHostList: TArray<string>;
+    function TryGetConnectionLimit(out Limit: Integer): Boolean;
     property RequestStateKey: string read FRequestStateKey write FRequestStateKey;
     property RequestStateTtlSeconds: Integer read FRequestStateTtlSeconds write FRequestStateTtlSeconds;
     property BearerTokens: string read FBearerTokens write FBearerTokens;
@@ -112,14 +122,20 @@ type
     property MaxRunningTasks: Integer read FMaxRunningTasks write FMaxRunningTasks;
     property TaskTtlMs: Integer read FTaskTtlMs write FTaskTtlMs;
     property TaskPollIntervalMs: Integer read FTaskPollIntervalMs write FTaskPollIntervalMs;
+    property MaxTasks: Integer read FMaxTasks write FMaxTasks;
 
     const DEFAULT_MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
     const DEFAULT_MAX_JSON_DEPTH = 64;
     const DEFAULT_MAX_CONCURRENT_REQUESTS = 1;
+    const DEFAULT_MAX_CONNECTIONS = 256;
+    const UNLIMITED_CONNECTIONS = -1;
+    const DEFAULT_READ_TIMEOUT_MS = 60 * 1000;
+    const DEFAULT_MAX_SUBSCRIPTIONS = 64;
     const DEFAULT_REQUEST_STATE_TTL_SECONDS = 600;
     const DEFAULT_MAX_RUNNING_TASKS = 8;
     const DEFAULT_TASK_TTL_MS = 60 * 60 * 1000;
     const DEFAULT_TASK_POLL_INTERVAL_MS = 1000;
+    const DEFAULT_MAX_TASKS = 1000;
   end;
 
 implementation
@@ -139,6 +155,11 @@ const
   KEY_MAX_RUNNING_TASKS = 'MaxRunningTasks';
   KEY_TASK_TTL_MS = 'TtlMs';
   KEY_TASK_POLL_INTERVAL_MS = 'PollIntervalMs';
+  KEY_MAX_TASKS = 'MaxTasks';
+  KEY_READ_TIMEOUT_MS = 'ReadTimeoutMs';
+  KEY_MAX_SUBSCRIPTIONS = 'MaxSubscriptions';
+  KEY_ALLOW_UNAUTHENTICATED_NETWORK = 'AllowUnauthenticatedNetwork';
+  KEY_EXPOSE_EXCEPTION_MESSAGES = 'ExposeExceptionMessages';
 
 
 { TMCPSettings }
@@ -200,7 +221,11 @@ begin
   FMaxRequestBodyBytes := DEFAULT_MAX_REQUEST_BODY_BYTES;
   FMaxJsonDepth := DEFAULT_MAX_JSON_DEPTH;
   FMaxConcurrentRequests := DEFAULT_MAX_CONCURRENT_REQUESTS;
-  FMaxConnections := 0;
+  FMaxConnections := DEFAULT_MAX_CONNECTIONS;
+  FReadTimeoutMs := DEFAULT_READ_TIMEOUT_MS;
+  FMaxSubscriptions := DEFAULT_MAX_SUBSCRIPTIONS;
+  FAllowUnauthenticatedNetwork := False;
+  FExposeExceptionMessages := False;
   FSecurityAllowedOrigins := '';
   FAllowedHosts := '';
   FExposeDiagnosticsResources := True;
@@ -215,6 +240,7 @@ begin
   FMaxRunningTasks := DEFAULT_MAX_RUNNING_TASKS;
   FTaskTtlMs := DEFAULT_TASK_TTL_MS;
   FTaskPollIntervalMs := DEFAULT_TASK_POLL_INTERVAL_MS;
+  FMaxTasks := DEFAULT_MAX_TASKS;
 end;
 
 function TMCPSettings.SplitList(const Value: string): TArray<string>;
@@ -230,6 +256,24 @@ end;
 function TMCPSettings.AllowedHostList: TArray<string>;
 begin
   Result := SplitList(FAllowedHosts);
+end;
+
+// MaxConnections of 0 stands for the default limit; a negative value for no limit.
+function TMCPSettings.TryGetConnectionLimit(out Limit: Integer): Boolean;
+begin
+  const IsUnlimited = (FMaxConnections < 0);
+  if IsUnlimited then
+  begin
+    Limit := 0;
+    Exit(False);
+  end;
+
+  const UsesTheDefault = (FMaxConnections = 0);
+  if UsesTheDefault then
+    Limit := DEFAULT_MAX_CONNECTIONS
+  else
+    Limit := FMaxConnections;
+  Result := True;
 end;
 
 function TMCPSettings.BearerTokenList: TArray<string>;
@@ -287,6 +331,8 @@ begin
     IniFile.WriteInteger(SECTION_SERVER, 'MaxJsonDepth', FMaxJsonDepth);
     IniFile.WriteInteger(SECTION_SERVER, 'MaxConcurrentRequests', FMaxConcurrentRequests);
     IniFile.WriteInteger(SECTION_SERVER, 'MaxConnections', FMaxConnections);
+    IniFile.WriteInteger(SECTION_SERVER, KEY_READ_TIMEOUT_MS, FReadTimeoutMs);
+    IniFile.WriteInteger(SECTION_SERVER, KEY_MAX_SUBSCRIPTIONS, FMaxSubscriptions);
     IniFile.WriteString(SECTION_SERVER, '; Serve logs://recent, logs://{level} and server://status (0 = keep diagnostics private)', '');
     IniFile.WriteBool(SECTION_SERVER, 'ExposeDiagnosticsResources', FExposeDiagnosticsResources);
 
@@ -297,6 +343,10 @@ begin
     IniFile.WriteString(SECTION_SECURITY, '; Secret that signs requestState tokens (empty = random per process)', '');
     IniFile.WriteString(SECTION_SECURITY, 'RequestStateKey', FRequestStateKey);
     IniFile.WriteInteger(SECTION_SECURITY, 'RequestStateTtlSeconds', FRequestStateTtlSeconds);
+    IniFile.WriteString(SECTION_SECURITY, '; Listen beyond loopback without an authorizer (1 = allow, 0 = refuse to start)', '');
+    IniFile.WriteBool(SECTION_SECURITY, KEY_ALLOW_UNAUTHENTICATED_NETWORK, FAllowUnauthenticatedNetwork);
+    IniFile.WriteString(SECTION_SECURITY, '; Send the message of an unexpected exception to the client (0 = a fixed text, the message goes to the log)', '');
+    IniFile.WriteBool(SECTION_SECURITY, KEY_EXPOSE_EXCEPTION_MESSAGES, FExposeExceptionMessages);
 
     IniFile.WriteString(SECTION_AUTH, '; Bearer tokens accepted on the HTTP endpoint (comma-separated; empty = open server)', '');
     IniFile.WriteString(SECTION_AUTH, 'BearerTokens', FBearerTokens);
@@ -316,6 +366,7 @@ begin
     IniFile.WriteInteger(SECTION_TASKS, KEY_MAX_RUNNING_TASKS, FMaxRunningTasks);
     IniFile.WriteInteger(SECTION_TASKS, KEY_TASK_TTL_MS, FTaskTtlMs);
     IniFile.WriteInteger(SECTION_TASKS, KEY_TASK_POLL_INTERVAL_MS, FTaskPollIntervalMs);
+    IniFile.WriteInteger(SECTION_TASKS, KEY_MAX_TASKS, FMaxTasks);
 
     IniFile.WriteString(SECTION_CORS, '; Cross-Origin Resource Sharing configuration', '');
     IniFile.WriteBool(SECTION_CORS, 'Enabled', FCorsEnabled);
@@ -356,12 +407,16 @@ begin
     FMaxJsonDepth := IniFile.ReadInteger(SECTION_SERVER, 'MaxJsonDepth', FMaxJsonDepth);
     FMaxConcurrentRequests := IniFile.ReadInteger(SECTION_SERVER, 'MaxConcurrentRequests', FMaxConcurrentRequests);
     FMaxConnections := IniFile.ReadInteger(SECTION_SERVER, 'MaxConnections', FMaxConnections);
+    FReadTimeoutMs := IniFile.ReadInteger(SECTION_SERVER, KEY_READ_TIMEOUT_MS, FReadTimeoutMs);
+    FMaxSubscriptions := IniFile.ReadInteger(SECTION_SERVER, KEY_MAX_SUBSCRIPTIONS, FMaxSubscriptions);
 
     FSecurityAllowedOrigins := IniFile.ReadString(SECTION_SECURITY, 'AllowedOrigins', FSecurityAllowedOrigins);
     FAllowedHosts := IniFile.ReadString(SECTION_SECURITY, 'AllowedHosts', FAllowedHosts);
     FExposeDiagnosticsResources := IniFile.ReadBool(SECTION_SERVER, 'ExposeDiagnosticsResources', FExposeDiagnosticsResources);
     FRequestStateKey := IniFile.ReadString(SECTION_SECURITY, 'RequestStateKey', FRequestStateKey);
     FRequestStateTtlSeconds := IniFile.ReadInteger(SECTION_SECURITY, 'RequestStateTtlSeconds', FRequestStateTtlSeconds);
+    FAllowUnauthenticatedNetwork := IniFile.ReadBool(SECTION_SECURITY, KEY_ALLOW_UNAUTHENTICATED_NETWORK, FAllowUnauthenticatedNetwork);
+    FExposeExceptionMessages := IniFile.ReadBool(SECTION_SECURITY, KEY_EXPOSE_EXCEPTION_MESSAGES, FExposeExceptionMessages);
 
     FBearerTokens := IniFile.ReadString(SECTION_AUTH, 'BearerTokens', FBearerTokens);
     FAuthorizationServers := IniFile.ReadString(SECTION_AUTH, 'AuthorizationServers', FAuthorizationServers);
@@ -377,6 +432,7 @@ begin
     FMaxRunningTasks := IniFile.ReadInteger(SECTION_TASKS, KEY_MAX_RUNNING_TASKS, FMaxRunningTasks);
     FTaskTtlMs := IniFile.ReadInteger(SECTION_TASKS, KEY_TASK_TTL_MS, FTaskTtlMs);
     FTaskPollIntervalMs := IniFile.ReadInteger(SECTION_TASKS, KEY_TASK_POLL_INTERVAL_MS, FTaskPollIntervalMs);
+    FMaxTasks := IniFile.ReadInteger(SECTION_TASKS, KEY_MAX_TASKS, FMaxTasks);
 
     FCorsEnabled := IniFile.ReadBool(SECTION_CORS, 'Enabled', FCorsEnabled);
     FCorsAllowedOrigins := IniFile.ReadString(SECTION_CORS, 'AllowedOrigins', FCorsAllowedOrigins);
@@ -428,12 +484,16 @@ begin
     IniFile.WriteInteger(SECTION_SERVER, 'MaxJsonDepth', FMaxJsonDepth);
     IniFile.WriteInteger(SECTION_SERVER, 'MaxConcurrentRequests', FMaxConcurrentRequests);
     IniFile.WriteInteger(SECTION_SERVER, 'MaxConnections', FMaxConnections);
+    IniFile.WriteInteger(SECTION_SERVER, KEY_READ_TIMEOUT_MS, FReadTimeoutMs);
+    IniFile.WriteInteger(SECTION_SERVER, KEY_MAX_SUBSCRIPTIONS, FMaxSubscriptions);
     IniFile.WriteBool(SECTION_SERVER, 'ExposeDiagnosticsResources', FExposeDiagnosticsResources);
 
     IniFile.WriteString(SECTION_SECURITY, 'AllowedOrigins', FSecurityAllowedOrigins);
     IniFile.WriteString(SECTION_SECURITY, 'AllowedHosts', FAllowedHosts);
     IniFile.WriteString(SECTION_SECURITY, 'RequestStateKey', FRequestStateKey);
     IniFile.WriteInteger(SECTION_SECURITY, 'RequestStateTtlSeconds', FRequestStateTtlSeconds);
+    IniFile.WriteBool(SECTION_SECURITY, KEY_ALLOW_UNAUTHENTICATED_NETWORK, FAllowUnauthenticatedNetwork);
+    IniFile.WriteBool(SECTION_SECURITY, KEY_EXPOSE_EXCEPTION_MESSAGES, FExposeExceptionMessages);
 
     IniFile.WriteString(SECTION_AUTH, 'BearerTokens', FBearerTokens);
     IniFile.WriteString(SECTION_AUTH, 'AuthorizationServers', FAuthorizationServers);
@@ -449,6 +509,7 @@ begin
     IniFile.WriteInteger(SECTION_TASKS, KEY_MAX_RUNNING_TASKS, FMaxRunningTasks);
     IniFile.WriteInteger(SECTION_TASKS, KEY_TASK_TTL_MS, FTaskTtlMs);
     IniFile.WriteInteger(SECTION_TASKS, KEY_TASK_POLL_INTERVAL_MS, FTaskPollIntervalMs);
+    IniFile.WriteInteger(SECTION_TASKS, KEY_MAX_TASKS, FMaxTasks);
 
     IniFile.WriteBool(SECTION_CORS, 'Enabled', FCorsEnabled);
     IniFile.WriteString(SECTION_CORS, 'AllowedOrigins', FCorsAllowedOrigins);

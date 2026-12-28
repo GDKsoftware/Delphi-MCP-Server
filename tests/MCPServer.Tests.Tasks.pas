@@ -172,6 +172,7 @@ type
   TInMemoryTaskStoreTests = class
   private
     function NewTask(const TtlMs: Int64; const AgeMs: Integer): TMCPTaskSnapshot;
+    procedure ExpectFull(const Store: IMCPTaskStore);
 
   public
     [Test]
@@ -185,6 +186,21 @@ type
 
     [Test]
     procedure Remove_KnownTask_IsGone;
+
+    [Test]
+    procedure Add_BelowTheTaskLimit_IsStored;
+
+    [Test]
+    procedure Add_AtTheTaskLimit_IsRefused;
+
+    [Test]
+    procedure Add_AfterATaskIsRemoved_HasRoomAgain;
+
+    [Test]
+    procedure Add_AfterATaskExpired_HasRoomAgain;
+
+    [Test]
+    procedure Add_WithoutATaskLimit_KeepsAccepting;
   end;
 
   [TestFixture]
@@ -205,6 +221,7 @@ uses
   System.RegularExpressions,
   MCPServer.Settings,
   MCPServer.Capabilities,
+  MCPServer.Errors,
   MCPServer.Host,
   MCPServer.TaskStore.Memory,
   MCPServer.Tool.Result,
@@ -212,6 +229,7 @@ uses
 
 const
   TASK_TTL_MS = 60000;
+  STORE_TASK_LIMIT = 2;
   TASK_POLL_INTERVAL_MS = 250;
   MAX_RUNNING_TASKS = 4;
   WAIT_TIMEOUT_MS = 5000;
@@ -928,6 +946,81 @@ begin
   Assert.IsFalse(IsUpdated);
   Assert.IsTrue(Store.TryGet(Task.TaskId, Stored));
   Assert.AreEqual(Ord(TMCPTaskStatus.Completed), Ord(Stored.Status));
+end;
+
+procedure TInMemoryTaskStoreTests.ExpectFull(const Store: IMCPTaskStore);
+begin
+  try
+    Store.Add(NewTask(TASK_TTL_MS, 0));
+    Assert.Fail('the store accepted a task past its limit');
+  except
+    on E: EMCPError do
+      Assert.AreEqual(HTTP_STATUS_TOO_MANY_REQUESTS, E.HttpStatus, E.Message);
+  end;
+end;
+
+procedure TInMemoryTaskStoreTests.Add_BelowTheTaskLimit_IsStored;
+begin
+  const Store: IMCPTaskStore = TMCPInMemoryTaskStore.Create(STORE_TASK_LIMIT);
+  Store.Add(NewTask(TASK_TTL_MS, 0));
+  const Last = NewTask(TASK_TTL_MS, 0);
+
+  Store.Add(Last);
+
+  var Stored: TMCPTaskSnapshot;
+  Assert.IsTrue(Store.TryGet(Last.TaskId, Stored));
+end;
+
+procedure TInMemoryTaskStoreTests.Add_AtTheTaskLimit_IsRefused;
+begin
+  const Store: IMCPTaskStore = TMCPInMemoryTaskStore.Create(STORE_TASK_LIMIT);
+  Store.Add(NewTask(TASK_TTL_MS, 0));
+  Store.Add(NewTask(TASK_TTL_MS, 0));
+
+  ExpectFull(Store);
+end;
+
+procedure TInMemoryTaskStoreTests.Add_AfterATaskIsRemoved_HasRoomAgain;
+begin
+  const Store: IMCPTaskStore = TMCPInMemoryTaskStore.Create(STORE_TASK_LIMIT);
+  const First = NewTask(TASK_TTL_MS, 0);
+  Store.Add(First);
+  Store.Add(NewTask(TASK_TTL_MS, 0));
+  Store.Remove(First.TaskId);
+  const Replacement = NewTask(TASK_TTL_MS, 0);
+
+  Store.Add(Replacement);
+
+  var Stored: TMCPTaskSnapshot;
+  Assert.IsTrue(Store.TryGet(Replacement.TaskId, Stored));
+end;
+
+procedure TInMemoryTaskStoreTests.Add_AfterATaskExpired_HasRoomAgain;
+begin
+  const Store: IMCPTaskStore = TMCPInMemoryTaskStore.Create(STORE_TASK_LIMIT);
+  Store.Add(NewTask(1000, 2000));
+  Store.Add(NewTask(TASK_TTL_MS, 0));
+  const Replacement = NewTask(TASK_TTL_MS, 0);
+
+  Store.Add(Replacement);
+
+  var Stored: TMCPTaskSnapshot;
+  Assert.IsTrue(Store.TryGet(Replacement.TaskId, Stored));
+end;
+
+procedure TInMemoryTaskStoreTests.Add_WithoutATaskLimit_KeepsAccepting;
+begin
+  const Store: IMCPTaskStore = TMCPInMemoryTaskStore.Create(0);
+  for var Index := 1 to STORE_TASK_LIMIT + 1 do
+  begin
+    Store.Add(NewTask(TASK_TTL_MS, 0));
+  end;
+  const Last = NewTask(TASK_TTL_MS, 0);
+
+  Store.Add(Last);
+
+  var Stored: TMCPTaskSnapshot;
+  Assert.IsTrue(Store.TryGet(Last.TaskId, Stored));
 end;
 
 procedure TInMemoryTaskStoreTests.TryGet_ExpiredTask_IsGone;

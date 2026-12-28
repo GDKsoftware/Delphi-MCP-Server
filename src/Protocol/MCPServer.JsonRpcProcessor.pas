@@ -805,9 +805,14 @@ end;
 function TMCPJsonRpcProcessor.ExceptionToError(Era: TMCPProtocolEra; const E: Exception): EMCPError;
 begin
   if E is EMCPRegistryNotFound then
-    Result := EMCPError.Create(JSONRPC_METHOD_NOT_FOUND, E.Message)
+  begin
+    Result := EMCPError.Create(JSONRPC_METHOD_NOT_FOUND, E.Message);
+  end
   else
-    Result := EMCPError.InternalError(E.Message);
+  begin
+    const FailureText = TMCPUnexpectedFailure.TextForClient(E, FSettings.ExposeExceptionMessages);
+    Result := EMCPError.InternalError(FailureText);
+  end;
 end;
 
 function TMCPJsonRpcProcessor.ReadRequestObject(const Message: TJSONValue): TJSONObject;

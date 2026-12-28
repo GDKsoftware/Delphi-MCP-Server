@@ -14,6 +14,12 @@ type
     class procedure ReadOnly(var Annotations: TJSONObject; const OpenWorld: Boolean); static;
   end;
 
+  TMCPToolArguments = record
+  public
+    // Takes ownership of InputSchema.
+    class procedure RequireValid(const InputSchema: TJSONObject; const Arguments: TJSONObject); static;
+  end;
+
   IMCPTool = interface
     ['{F1E2D3C4-B5A6-4798-8901-234567890ABC}']
     function GetName: string;
@@ -125,6 +131,17 @@ begin
   Annotations.AddPair(MCP_ANNOTATION_OPEN_WORLD_HINT, TJSONBool.Create(OpenWorld));
 end;
 
+{ TMCPToolArguments }
+
+class procedure TMCPToolArguments.RequireValid(const InputSchema: TJSONObject; const Arguments: TJSONObject);
+begin
+  try
+    TMCPSchemaValidator.RequireValid(InputSchema, Arguments);
+  finally
+    InputSchema.Free;
+  end;
+end;
+
 { TMCPToolBase }
 
 constructor TMCPToolBase.Create;
@@ -184,14 +201,7 @@ end;
 
 function TMCPToolBase.Execute(const Arguments: TJSONObject): TValue;
 begin
-  var Schema := BuildSchema;
-  try
-    var Errors: TArray<string>;
-    if not TMCPSchemaValidator.TryValidate(Schema, Arguments, Errors) then
-      raise EArgumentException.Create(string.Join('; ', Errors));
-  finally
-    Schema.Free;
-  end;
+  TMCPToolArguments.RequireValid(BuildSchema, Arguments);
   Result := DoExecute(Arguments);
 end;
 
@@ -268,6 +278,7 @@ var
 begin
   ParamsInstance := TMCPSerializer.Deserialize<T>(Arguments);
   try
+    TMCPToolArguments.RequireValid(GetInputSchema, Arguments);
     Result := ExecuteWithContext(ParamsInstance, TMCPRequestContext.Current);
   finally
     ParamsInstance.Free;
@@ -323,6 +334,7 @@ var
 begin
   ParamsInstance := TMCPSerializer.Deserialize<T>(Arguments);
   try
+    TMCPToolArguments.RequireValid(GetInputSchema, Arguments);
     Result := ExecuteWithContext(ParamsInstance, TMCPRequestContext.Current);
   finally
     ParamsInstance.Free;

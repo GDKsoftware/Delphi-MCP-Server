@@ -27,6 +27,7 @@ type
     FPool: TThreadPool;
     FRunningCount: Integer;
     FIdle: TEvent;
+    FExposeExceptionMessages: Boolean;
     function GetTask(const Params: TJSONObject; const Context: IMCPRequestContext): TValue;
     function UpdateTask(const Params: TJSONObject; const Context: IMCPRequestContext): TValue;
     function CancelTask(const Params: TJSONObject; const Context: IMCPRequestContext): TValue;
@@ -73,6 +74,8 @@ type
 
     function TryGetTask(const TaskId: string; out Task: IMCPTaskHandle): Boolean;
     procedure Shutdown(const GraceMs: Cardinal = DEFAULT_SHUTDOWN_GRACE_MS);
+
+    property ExposeExceptionMessages: Boolean read FExposeExceptionMessages write FExposeExceptionMessages;
   end;
 
 implementation
@@ -502,7 +505,8 @@ begin
   end
   else
   begin
-    Task.Fail(JSONRPC_INTERNAL_ERROR, Error.Message);
+    const FailureText = TMCPUnexpectedFailure.Describe(Error, FExposeExceptionMessages);
+    Task.Fail(JSONRPC_INTERNAL_ERROR, FailureText);
   end;
 end;
 

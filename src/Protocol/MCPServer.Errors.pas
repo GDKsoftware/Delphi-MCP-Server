@@ -32,6 +32,7 @@ type
     class function UnknownPrompt(const Name: string): EMCPError;
     class function ResourceNotFound(const Uri: string; Era: TMCPProtocolEra): EMCPError;
     class function InsufficientScope(const Scope: string): EMCPError;
+    class function LimitReached(const Reason: string): EMCPError;
     function RequiredScope: string;
     function IsClientError: Boolean;
 
@@ -50,18 +51,32 @@ type
 
   EMCPRequestCancelled = class(Exception);
 
+  TMCPUnexpectedFailure = record
+  public
+    const WITHHELD_TEXT = 'internal error';
+
+    class function Describe(const Error: Exception; const ExposeMessage: Boolean): string; static;
+    // The text of Describe; a withheld message is written to the log.
+    class function TextForClient(const Error: Exception; const ExposeMessage: Boolean): string; static;
+  end;
+
 const
   HTTP_STATUS_OK = 200;
   HTTP_STATUS_FORBIDDEN = 403;
   HTTP_STATUS_ACCEPTED = 202;
   HTTP_STATUS_BAD_REQUEST = 400;
   HTTP_STATUS_NOT_FOUND = 404;
+  HTTP_STATUS_TOO_MANY_REQUESTS = 429;
 
 implementation
+
+uses
+  MCPServer.Logger;
 
 const
   KEY_REQUIRED_SCOPE = 'requiredScope';
   MESSAGE_RESOURCE_NOT_FOUND = 'Resource not found';
+  MESSAGE_WITHHELD = 'Message withheld from the client: %s: %s';
 
 { EMCPError }
 
@@ -185,6 +200,11 @@ begin
   Result := EMCPError.Create(JSONRPC_INVALID_REQUEST, Format('The %s scope is required', [Scope]), Data, HTTP_STATUS_FORBIDDEN);
 end;
 
+class function EMCPError.LimitReached(const Reason: string): EMCPError;
+begin
+  Result := EMCPError.Create(JSONRPC_INVALID_REQUEST, Reason, nil, HTTP_STATUS_TOO_MANY_REQUESTS);
+end;
+
 class function EMCPError.ResourceNotFound(const Uri: string; Era: TMCPProtocolEra): EMCPError;
 begin
   var Data := TJSONObject.Create;
@@ -194,6 +214,27 @@ begin
     Result := EMCPError.Create(JSONRPC_INVALID_PARAMS, MESSAGE_RESOURCE_NOT_FOUND, Data)
   else
     Result := EMCPError.Create(MCP_ERROR_RESOURCE_NOT_FOUND_LEGACY, MESSAGE_RESOURCE_NOT_FOUND, Data);
+end;
+
+{ TMCPUnexpectedFailure }
+
+class function TMCPUnexpectedFailure.Describe(const Error: Exception; const ExposeMessage: Boolean): string;
+begin
+  if ExposeMessage then
+    Result := Error.Message
+  else
+    Result := WITHHELD_TEXT;
+end;
+
+class function TMCPUnexpectedFailure.TextForClient(const Error: Exception; const ExposeMessage: Boolean): string;
+begin
+  if not ExposeMessage then
+  begin
+    const LoggedMessage = TLogger.ExternalText(Error.Message);
+    TLogger.Error(MESSAGE_WITHHELD, [Error.ClassName, LoggedMessage]);
+  end;
+
+  Result := Describe(Error, ExposeMessage);
 end;
 
 end.
