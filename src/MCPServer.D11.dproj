@@ -148,12 +148,14 @@
         <DCCReference Include="Core\MCPServer.TaskStore.Memory.pas"/>
         <DCCReference Include="Core\MCPServer.Application.pas"/>
         <DCCReference Include="Core\MCPServer.Authorization.pas"/>
+        <DCCReference Include="Core\MCPServer.IpNetwork.pas"/>
         <DCCReference Include="Core\MCPServer.Registration.pas"/>
         <DCCReference Include="Core\MCPServer.ManagerRegistry.pas"/>
         <DCCReference Include="Tools\MCPServer.Tool.Base.pas"/>
         <DCCReference Include="Resources\MCPServer.Resource.Base.pas"/>
         <DCCReference Include="Prompts\MCPServer.Prompt.Base.pas"/>
         <DCCReference Include="Server\MCPServer.IdHTTPServer.pas"/>
+        <DCCReference Include="Server\MCPServer.ClientAddress.pas"/>
         <DCCReference Include="Managers\MCPServer.CoreManager.pas"/>
         <DCCReference Include="Managers\MCPServer.ToolsManager.pas"/>
         <DCCReference Include="Managers\MCPServer.TasksManager.pas"/>

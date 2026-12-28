@@ -32,6 +32,13 @@ type
     constructor Create; override;
   end;
 
+  TClientAddressTool = class(TSimpleTextTool)
+  protected
+    function ExecuteWithParams(const Params: TNoParams): string; override;
+  public
+    constructor Create; override;
+  end;
+
   [TestFixture]
   THttpTransportTests = class
   private
@@ -191,11 +198,22 @@ type
 
     [Test]
     procedure Rejection_CarriesCorsHeaders;
+
+    [Test]
+    [TestCase('No proxy trusted', '#203.0.113.9#127.0.0.1', '#')]
+    [TestCase('Trusted proxy',    '127.0.0.1#10.1.1.1, 203.0.113.9#203.0.113.9', '#')]
+    [TestCase('Other proxy',      '10.0.0.0/8#203.0.113.9#127.0.0.1', '#')]
+    procedure ClientAddress_ForwardedFor_CountsOnlyFromATrustedProxy(const TrustedProxies: string; const ForwardedFor: string; const Expected: string);
+
+    [Test]
+    procedure Start_InvalidTrustedProxy_RaisesConfigurationError;
   end;
 
 implementation
 
 uses
+  MCPServer.Errors,
+  MCPServer.RequestContext,
   System.Threading,
   MCPServer.Tests.Support;
 
@@ -237,6 +255,20 @@ constructor TScopedTool.Create;
 begin
   inherited;
   FName := 'test_scoped';
+end;
+
+{ TClientAddressTool }
+
+constructor TClientAddressTool.Create;
+begin
+  inherited;
+  FName := 'test_client_address';
+end;
+
+function TClientAddressTool.ExecuteWithParams(const Params: TNoParams): string;
+begin
+  const Address = TMCPRequestContext.Current.ClientAddress;
+  Result := Format('client=%s.', [Address]);
 end;
 
 { THttpTransportTests }
@@ -907,6 +939,27 @@ begin
 
   FSettings.AllowedHosts := '127.0.0.1:*';
   Assert.AreEqual(200, Post(LEGACY_PING, []).Status);
+end;
+
+procedure THttpTransportTests.ClientAddress_ForwardedFor_CountsOnlyFromATrustedProxy(const TrustedProxies: string; const ForwardedFor: string; const Expected: string);
+const
+  CALL = '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"test_client_address","arguments":{}}}';
+begin
+  FHarness.ToolsManager.AddTool(TClientAddressTool.Create);
+  FSettings.TrustedProxies := TrustedProxies;
+
+  const Reply = Post(CALL, [Format('X-Forwarded-For: %s', [ForwardedFor])]);
+
+  const ExpectedText = Format('client=%s.', [Expected]);
+  Assert.AreEqual(200, Reply.Status);
+  Assert.IsTrue(Reply.Body.Contains(ExpectedText), Reply.Body);
+end;
+
+procedure THttpTransportTests.Start_InvalidTrustedProxy_RaisesConfigurationError;
+begin
+  FSettings.TrustedProxies := 'proxy.example';
+
+  Assert.WillRaise(StartServer, EMCPConfigurationError);
 end;
 
 procedure THttpTransportTests.Rejection_CarriesCorsHeaders;

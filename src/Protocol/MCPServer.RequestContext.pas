@@ -20,7 +20,7 @@ type
     MethodHeader: string;
     HasNameHeader: Boolean;
     NameHeader: string;
-    RemoteAddress: string;
+    ClientAddress: string;
     Principal: string;
     Scopes: TArray<string>;
     LegacySession: TMCPLegacySession;
@@ -49,6 +49,7 @@ type
     FPrincipal: string;
     FScopes: TArray<string>;
     FTaskId: string;
+    FClientAddress: string;
     FCancelled: Integer;
     FProgressLock: TObject;
     FProgressSent: Boolean;
@@ -62,7 +63,7 @@ type
       const LegacySession: TMCPLegacySession; const ManagerRegistry: IMCPManagerRegistry;
       const Sink: IMCPMessageSink = nil; const InputResponses: TJSONObject = nil;
       const RequestState: TJSONObject = nil; const Principal: string = '';
-      const Scopes: TArray<string> = nil);
+      const Scopes: TArray<string> = nil; const ClientAddress: string = '');
     destructor Destroy; override;
 
     function GetEra: TMCPProtocolEra;
@@ -82,6 +83,7 @@ type
     function GetPrincipal: string;
     function GetScopes: TArray<string>;
     function GetTaskId: string;
+    function GetClientAddress: string;
     function HasClientCapability(const Path: string): Boolean;
     function HasClientExtension(const ExtensionId: string): Boolean;
     function HasScope(const Scope: string): Boolean;
@@ -144,7 +146,7 @@ end;
 constructor TMCPRequestContext.Create(Era: TMCPProtocolEra; const ProtocolVersion, Method: string;
   const RequestId: TMCPRequestId; const Meta: TJSONObject; const LegacySession: TMCPLegacySession;
   const ManagerRegistry: IMCPManagerRegistry; const Sink: IMCPMessageSink; const InputResponses: TJSONObject;
-  const RequestState: TJSONObject; const Principal: string; const Scopes: TArray<string>);
+  const RequestState: TJSONObject; const Principal: string; const Scopes: TArray<string>; const ClientAddress: string);
 begin
   inherited Create;
   FEra := Era;
@@ -161,6 +163,7 @@ begin
   FRequestState := RequestState;
   FPrincipal := Principal;
   FScopes := Scopes;
+  FClientAddress := ClientAddress;
   FProgressLock := TObject.Create;
 end;
 
@@ -275,6 +278,11 @@ end;
 function TMCPRequestContext.GetTaskId: string;
 begin
   Result := FTaskId;
+end;
+
+function TMCPRequestContext.GetClientAddress: string;
+begin
+  Result := FClientAddress;
 end;
 
 function TMCPRequestContext.HasScope(const Scope: string): Boolean;
@@ -482,7 +490,8 @@ begin
   const NoRequestId = Default(TMCPRequestId);
   const TaskContext = TMCPRequestContext.Create(Origin.Era, Origin.ProtocolVersion, Origin.Method, NoRequestId,
                                                 Origin.Meta, nil, Origin.ManagerRegistry, nil, InputResponses,
-                                                OwnedRequestState, Origin.Principal, Origin.Scopes);
+                                                OwnedRequestState, Origin.Principal, Origin.Scopes,
+                                                Origin.ClientAddress);
   TaskContext.FTaskId := TaskId;
   Result := TaskContext;
 end;

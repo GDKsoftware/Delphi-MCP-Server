@@ -375,7 +375,7 @@ function TMCPJsonRpcProcessor.NewContext(Era: TMCPProtocolEra; const Version, Me
   const InputResponses: TJSONObject; const RequestState: TJSONObject): IMCPRequestContext;
 begin
   Result := TMCPRequestContext.Create(Era, Version, Method, RequestId, Meta, Hints.LegacySession, FManagerRegistry,
-    Hints.Sink, InputResponses, RequestState, Hints.Principal, Hints.Scopes);
+    Hints.Sink, InputResponses, RequestState, Hints.Principal, Hints.Scopes, Hints.ClientAddress);
 end;
 
 function TMCPJsonRpcProcessor.BuildRequestContext(const Method: string; const Params: TJSONObject;

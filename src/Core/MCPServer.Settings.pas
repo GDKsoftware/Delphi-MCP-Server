@@ -37,6 +37,7 @@ type
     FMaxConcurrentRequests: Integer;
     FSecurityAllowedOrigins: string;
     FAllowedHosts: string;
+    FTrustedProxies: string;
     FExposeDiagnosticsResources: Boolean;
     FRequestStateKey: string;
     FRequestStateTtlSeconds: Integer;
@@ -95,8 +96,10 @@ type
     property SecurityAllowedOrigins: string read FSecurityAllowedOrigins write FSecurityAllowedOrigins;
     property AllowedOrigins: string read GetAllowedOrigins;
     property AllowedHosts: string read FAllowedHosts write FAllowedHosts;
+    property TrustedProxies: string read FTrustedProxies write FTrustedProxies;
     property ExposeDiagnosticsResources: Boolean read FExposeDiagnosticsResources write FExposeDiagnosticsResources;
     function AllowedHostList: TArray<string>;
+    function TrustedProxyList: TArray<string>;
     property RequestStateKey: string read FRequestStateKey write FRequestStateKey;
     property RequestStateTtlSeconds: Integer read FRequestStateTtlSeconds write FRequestStateTtlSeconds;
     property BearerTokens: string read FBearerTokens write FBearerTokens;
@@ -203,6 +206,7 @@ begin
   FMaxConnections := 0;
   FSecurityAllowedOrigins := '';
   FAllowedHosts := '';
+  FTrustedProxies := '';
   FExposeDiagnosticsResources := True;
   FRequestStateKey := '';
   FRequestStateTtlSeconds := DEFAULT_REQUEST_STATE_TTL_SECONDS;
@@ -230,6 +234,11 @@ end;
 function TMCPSettings.AllowedHostList: TArray<string>;
 begin
   Result := SplitList(FAllowedHosts);
+end;
+
+function TMCPSettings.TrustedProxyList: TArray<string>;
+begin
+  Result := SplitList(FTrustedProxies);
 end;
 
 function TMCPSettings.BearerTokenList: TArray<string>;
@@ -294,6 +303,7 @@ begin
     IniFile.WriteString(SECTION_SECURITY, 'AllowedOrigins', FSecurityAllowedOrigins);
     IniFile.WriteString(SECTION_SECURITY, '; Host header values accepted, comma-separated host[:port] (empty = any)', '');
     IniFile.WriteString(SECTION_SECURITY, 'AllowedHosts', FAllowedHosts);
+    IniFile.WriteString(SECTION_SECURITY, 'TrustedProxies', FTrustedProxies);
     IniFile.WriteString(SECTION_SECURITY, '; Secret that signs requestState tokens (empty = random per process)', '');
     IniFile.WriteString(SECTION_SECURITY, 'RequestStateKey', FRequestStateKey);
     IniFile.WriteInteger(SECTION_SECURITY, 'RequestStateTtlSeconds', FRequestStateTtlSeconds);
@@ -359,6 +369,7 @@ begin
 
     FSecurityAllowedOrigins := IniFile.ReadString(SECTION_SECURITY, 'AllowedOrigins', FSecurityAllowedOrigins);
     FAllowedHosts := IniFile.ReadString(SECTION_SECURITY, 'AllowedHosts', FAllowedHosts);
+    FTrustedProxies := IniFile.ReadString(SECTION_SECURITY, 'TrustedProxies', FTrustedProxies);
     FExposeDiagnosticsResources := IniFile.ReadBool(SECTION_SERVER, 'ExposeDiagnosticsResources', FExposeDiagnosticsResources);
     FRequestStateKey := IniFile.ReadString(SECTION_SECURITY, 'RequestStateKey', FRequestStateKey);
     FRequestStateTtlSeconds := IniFile.ReadInteger(SECTION_SECURITY, 'RequestStateTtlSeconds', FRequestStateTtlSeconds);
@@ -432,6 +443,7 @@ begin
 
     IniFile.WriteString(SECTION_SECURITY, 'AllowedOrigins', FSecurityAllowedOrigins);
     IniFile.WriteString(SECTION_SECURITY, 'AllowedHosts', FAllowedHosts);
+    IniFile.WriteString(SECTION_SECURITY, 'TrustedProxies', FTrustedProxies);
     IniFile.WriteString(SECTION_SECURITY, 'RequestStateKey', FRequestStateKey);
     IniFile.WriteInteger(SECTION_SECURITY, 'RequestStateTtlSeconds', FRequestStateTtlSeconds);
 

@@ -7,6 +7,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `IMCPRequestContext.ClientAddress` gives a tool the IP address of the HTTP
+  client. `[Security] TrustedProxies` lists the proxies whose
+  `X-Forwarded-For` header counts for it; by default none does and the address
+  is the peer of the connection. `TMCPTransportHints.RemoteAddress`, which
+  nothing read, is now `ClientAddress`.
 - `[Auth] ResourceMetadataUrl` sets the `resource_metadata` URL of the
   `WWW-Authenticate` challenge explicitly, for metadata published at another
   address than the one derived from `ResourceUri`. Empty keeps the derived
