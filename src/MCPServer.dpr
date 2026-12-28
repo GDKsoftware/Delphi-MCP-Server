@@ -19,6 +19,7 @@ uses
   MCPServer.SecureRandom in 'Protocol\MCPServer.SecureRandom.pas',
   MCPServer.HttpHeaders in 'Server\MCPServer.HttpHeaders.pas',
   MCPServer.HttpStream in 'Server\MCPServer.HttpStream.pas',
+  MCPServer.HttpRequestBody in 'Server\MCPServer.HttpRequestBody.pas',
   MCPServer.Serializer in 'Protocol\MCPServer.Serializer.pas',
   MCPServer.Schema.Generator in 'Protocol\MCPServer.Schema.Generator.pas',
   MCPServer.Schema.Validator in 'Protocol\MCPServer.Schema.Validator.pas',

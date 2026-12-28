@@ -24,6 +24,7 @@ type
     FListCacheScope: string;
     FChangeNotifier: IMCPSubscriptionHub;
     FTaskService: IMCPTaskService;
+    FExposeExceptionMessages: Boolean;
     function TryGetTool(const Name: string; out Tool: IMCPTool): Boolean;
     procedure NotifyListChanged;
     function ErrorResult(const Message: string; Era: TMCPProtocolEra): TJSONObject;
@@ -77,6 +78,7 @@ type
     property ListCacheScope: string read FListCacheScope write FListCacheScope;
     property ChangeNotifier: IMCPSubscriptionHub read FChangeNotifier write FChangeNotifier;
     property TaskService: IMCPTaskService read FTaskService write FTaskService;
+    property ExposeExceptionMessages: Boolean read FExposeExceptionMessages write FExposeExceptionMessages;
   end;
 
 implementation
@@ -100,6 +102,7 @@ const
   TOOL_NAME_PATTERN = '^[A-Za-z0-9_.\-]{1,128}$';
   MESSAGE_TASKS_NOT_OFFERED = 'Tool "%s" runs as a task, but this server does not offer the tasks extension';
   MESSAGE_TASK_NEEDS_CONTEXT = 'Tool "%s" runs as a task and needs a request context';
+  MESSAGE_TOOL_FAILED = 'Error executing tool: %s';
 
 {$IFDEF DEBUG}
 procedure TMCPToolsManager.WarnIfStructuredContentMismatchesSchema(const Tool: IMCPTool; const Result: TJSONObject);
@@ -376,7 +379,9 @@ begin
         raise;
       on E: Exception do
         begin
-          Result := ErrorResult('Error executing tool: ' + E.Message, Era);
+          const FailureText = TMCPUnexpectedFailure.TextForClient(E, FExposeExceptionMessages);
+          const ClientText = Format(MESSAGE_TOOL_FAILED, [FailureText]);
+          Result := ErrorResult(ClientText, Era);
           Exit;
         end;
     end;

@@ -14,6 +14,7 @@ type
 
     class function TryValidate(const Schema: TJSONObject; const Instance: TJSONValue;
       out Errors: TArray<string>): Boolean;
+    class procedure RequireValid(const Schema: TJSONObject; const Instance: TJSONValue);
   private
     class function ValidateNode(const Schema: TJSONObject; const Instance: TJSONValue;
       const Path: string; Depth: Integer; const RootSchema: TJSONObject; Errors: TStrings): Boolean;
@@ -49,6 +50,7 @@ const
   SCHEMA_KEY_PROPERTIES = 'properties';
   SCHEMA_KEY_ITEMS = 'items';
   SCHEMA_KEY_ADDITIONAL_PROPERTIES = 'additionalProperties';
+  ERROR_SEPARATOR = '; ';
 
 
 { TMCPSchemaValidator }
@@ -403,6 +405,17 @@ begin
   finally
     ErrorList.Free;
   end;
+end;
+
+class procedure TMCPSchemaValidator.RequireValid(const Schema: TJSONObject; const Instance: TJSONValue);
+begin
+  var Errors: TArray<string>;
+  const IsValid = TryValidate(Schema, Instance, Errors);
+  if IsValid then
+    Exit;
+
+  const AllErrors = string.Join(ERROR_SEPARATOR, Errors);
+  raise EArgumentException.Create(AllErrors);
 end;
 
 end.

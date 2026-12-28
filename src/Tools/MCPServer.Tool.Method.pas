@@ -163,9 +163,7 @@ begin
   end;
 
   try
-    var Errors: TArray<string>;
-    if not TMCPSchemaValidator.TryValidate(FInputSchema, Effective, Errors) then
-      raise EArgumentException.Create(string.Join('; ', Errors));
+    TMCPSchemaValidator.RequireValid(FInputSchema, Effective);
   finally
     OwnedArguments.Free;
   end;

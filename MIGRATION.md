@@ -37,6 +37,32 @@ accepted). A missing or different header is `400` with error `-32020`.
 **Request limits**: bodies above `[Server] MaxRequestBodyBytes` (4 MB) get
 `413`, JSON nested deeper than `[Server] MaxJsonDepth` (64) gets `400`.
 
+**A body of more than twice `MaxRequestBodyBytes` closes the connection**
+instead of answering `413`, and so does a body over the limit on a request
+whose `Host`, `Origin` or missing bearer token the server refuses. A client
+that sends large requests on purpose needs a higher `MaxRequestBodyBytes`.
+
+**A server that listens beyond loopback needs an authorizer, or it does not
+start.** `Start` raises `EMCPConfigurationError` when `Host` is not loopback
+or `BindAddress` names another interface and neither `[Auth] BearerTokens`
+nor an authorizer in code is set. A server that is meant to be open, for
+example behind a reverse proxy that authenticates, sets
+`[Security] AllowUnauthenticatedNetwork=1`.
+
+**Connections are limited by default.** `[Server] MaxConnections` defaults to
+256 and `MaxConnections=0` stands for that default, so a `settings.ini` the
+server wrote earlier gets the limit of 256 as well. `0` used to mean
+unlimited; a server that must stay unlimited sets `MaxConnections=-1`. A
+connection that stays silent for `[Server] ReadTimeoutMs` (60 seconds) while
+the server waits for a request or the rest of one is closed. Clients that
+keep an idle connection open for reuse reconnect after the timeout; a
+response stream that is being written (`subscriptions/listen`, a streaming
+tool call) is not affected. `ReadTimeoutMs=0` switches the timeout off.
+
+**At most 64 `subscriptions/listen` streams are open at the same time**
+(`[Server] MaxSubscriptions`); one more gets `-32600` with HTTP status `429`.
+Raise the key for a server with more subscribers.
+
 **No `Mcp-Session-Id` is minted.** The `initialize` result no longer carries a
 `sessionId`; an `Mcp-Session-Id` a legacy client sends is echoed back.
 
@@ -82,6 +108,21 @@ for a boolean) or an unknown enumeration name is an `isError` result naming
 the parameter, before the tool runs. A parameter that may be absent needs the
 `[Optional]` attribute; without it the old behaviour (silently defaulting)
 is gone. `null` counts as absent.
+
+**`TMCPToolBase<T>` and `TMCPToolBase<T, R>` enforce the schema
+constraints.** A value outside `[SchemaMinimum]` or `[SchemaMaximum]`, a
+string that breaks `[SchemaMinLength]`, `[SchemaMaxLength]` or
+`[SchemaPattern]`, or a value that is not in `[SchemaEnum]` is an `isError`
+result and the tool does not run; these attributes only described the
+parameter before. A tool that accepted such values on purpose drops the
+attribute.
+
+**Unexpected exception messages stay on the server.** A tool, resource or
+task that raises anything but `EMCPError`, `EMCPToolError` or
+`EArgumentException` is answered with the text `internal error` instead of
+the exception message, which goes to the log with the exception class. Raise
+`EMCPToolError` for a text the client is meant to read, or set
+`[Security] ExposeExceptionMessages=1`.
 
 **Generated schemas changed.** Integer properties are `integer` (they were
 `number`), `TDateTime` is a `string` with `format: date-time`, enumerations
@@ -197,6 +238,11 @@ and `Enabled` defaults to 0; without it no tool runs as a task and `tasks/*`
 answers `-32601`. Seven example tools from `MCPServer.Tool.TaskSamples` ship
 with the executable and appear in `tools/list` whether tasks are on or not;
 they are only registered when their unit is in the project.
+
+**The built-in task store holds at most 1000 tasks** (`[Tasks] MaxTasks`). A
+tool call that would create one more gets `-32600` with HTTP status `429`
+until a task expires, so a server with `TtlMs=0` raises the key or sets it
+to `0`. A store of your own applies its own limit.
 
 **`EMCPRequestStateKey` is gone.** Code that caught it to detect a missing
 random source catches `EMCPSecureRandom` (`MCPServer.SecureRandom`) instead.

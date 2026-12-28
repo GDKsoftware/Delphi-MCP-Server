@@ -186,7 +186,7 @@ begin
       SetLength(Skipped, READ_CHUNK_BYTES);
       while True do
       begin
-        var Count := Integer(FStream.Read(Skipped[0], Length(Skipped)));
+        var Count := Integer(FStream.Read(Skipped[0], READ_CHUNK_BYTES));
         if Count <= 0 then
         begin
           FEndOfStream := True;

@@ -136,6 +136,7 @@
         <DCCReference Include="Protocol\MCPServer.SecureRandom.pas"/>
         <DCCReference Include="Server\MCPServer.HttpHeaders.pas"/>
         <DCCReference Include="Server\MCPServer.HttpStream.pas"/>
+        <DCCReference Include="Server\MCPServer.HttpRequestBody.pas"/>
         <DCCReference Include="Protocol\MCPServer.Serializer.pas"/>
         <DCCReference Include="Protocol\MCPServer.Schema.Generator.pas"/>
         <DCCReference Include="Protocol\MCPServer.Schema.Validator.pas"/>

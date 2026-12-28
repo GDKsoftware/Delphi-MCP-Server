@@ -77,12 +77,49 @@ type
     constructor Create; override;
   end;
 
+  TConstrainedParams = class
+  private
+    FTag: string;
+    FCount: Integer;
+    FColour: string;
+  public
+    [SchemaPattern('^[a-z]+$')]
+    property Tag: string read FTag write FTag;
+    [SchemaMinimum(1)]
+    [SchemaMaximum(10)]
+    property Count: Integer read FCount write FCount;
+    [SchemaEnum('red', 'green')]
+    property Colour: string read FColour write FColour;
+  end;
+
+  TConstrainedTextTool = class(TMCPToolBase<TConstrainedParams>)
+  protected
+    function ExecuteWithParams(const Params: TConstrainedParams): string; override;
+  public
+    constructor Create; override;
+  end;
+
+  TConstrainedStructuredTool = class(TMCPToolBase<TConstrainedParams, TStructuredOutput>)
+  protected
+    function ExecuteWithParams(const Params: TConstrainedParams): TStructuredOutput; override;
+  public
+    constructor Create; override;
+  end;
+
+  TCrashingTool = class(TMCPToolBase<TStructuredParams>)
+  protected
+    function ExecuteWithParams(const Params: TStructuredParams): string; override;
+  public
+    constructor Create; override;
+  end;
+
   [TestFixture]
   TToolsManagerTests = class
   private
     FManager: TMCPToolsManager;
     function Call(const ParamsJson: string; Era: TMCPProtocolEra): TJSONObject;
     procedure ExpectError(const ParamsJson: string; Era: TMCPProtocolEra; ExpectedCode: Integer);
+    procedure AddConstrainedTools;
   public
     [Setup]
     procedure Setup;
@@ -139,6 +176,27 @@ type
 
     [Test]
     procedure HandWrittenTool_WrongType_IsErrorResult;
+
+    [Test]
+    [TestCase('text tool', 'constrained_text')]
+    [TestCase('structured tool', 'constrained_structured')]
+    procedure RecordTool_ArgumentsOnTheSchemaBounds_Run(const ToolName: string);
+
+    [Test]
+    [TestCase('text tool, pattern', 'constrained_text|{"tag":"ABC","count":5,"colour":"red"}', '|')]
+    [TestCase('text tool, above the maximum', 'constrained_text|{"tag":"abc","count":11,"colour":"red"}', '|')]
+    [TestCase('text tool, below the minimum', 'constrained_text|{"tag":"abc","count":0,"colour":"red"}', '|')]
+    [TestCase('text tool, outside the enum', 'constrained_text|{"tag":"abc","count":5,"colour":"blue"}', '|')]
+    [TestCase('structured tool, pattern', 'constrained_structured|{"tag":"ABC","count":5,"colour":"red"}', '|')]
+    [TestCase('structured tool, above the maximum', 'constrained_structured|{"tag":"abc","count":11,"colour":"red"}', '|')]
+    [TestCase('structured tool, outside the enum', 'constrained_structured|{"tag":"abc","count":5,"colour":"blue"}', '|')]
+    procedure RecordTool_ArgumentOutsideTheSchema_IsErrorResultAndDoesNotRun(const ToolName, Arguments: string);
+
+    [Test]
+    procedure UnexpectedException_WithholdsItsMessage;
+
+    [Test]
+    procedure UnexpectedException_ExposesItsMessageWhenTheSettingAllowsIt;
   end;
 
   [TestFixture]
@@ -184,6 +242,58 @@ uses
 const
   PROBE_FIRST = 'probe_first';
   PROBE_SECOND = 'probe_second';
+  CONSTRAINED_TEXT = 'constrained_text';
+  CONSTRAINED_STRUCTURED = 'constrained_structured';
+  CONSTRAINED_CALL = '{"name":"%s","arguments":%s}';
+  CONSTRAINED_RAN = 'the constrained tool ran';
+  CRASHING_TOOL = 'crashing';
+  CRASH_MESSAGE = 'connection string of the crashed tool';
+  CRASHING_CALL = '{"name":"crashing","arguments":{"value":1}}';
+  FIRST_TEXT = 'content[0].text';
+  IS_ERROR = 'isError';
+
+{ TConstrainedTextTool }
+
+constructor TConstrainedTextTool.Create;
+begin
+  inherited;
+  FName := CONSTRAINED_TEXT;
+  FDescription := 'A tool whose parameters carry schema constraints';
+end;
+
+function TConstrainedTextTool.ExecuteWithParams(const Params: TConstrainedParams): string;
+begin
+  Result := CONSTRAINED_RAN;
+end;
+
+{ TConstrainedStructuredTool }
+
+constructor TConstrainedStructuredTool.Create;
+begin
+  inherited;
+  FName := CONSTRAINED_STRUCTURED;
+  FDescription := 'A structured tool whose parameters carry schema constraints';
+end;
+
+function TConstrainedStructuredTool.ExecuteWithParams(const Params: TConstrainedParams): TStructuredOutput;
+begin
+  Result := TStructuredOutput.Create;
+  Result.Doubled := Params.Count * 2;
+end;
+
+{ TCrashingTool }
+
+constructor TCrashingTool.Create;
+begin
+  inherited;
+  FName := CRASHING_TOOL;
+  FDescription := 'A tool that raises an exception it did not plan for';
+end;
+
+function TCrashingTool.ExecuteWithParams(const Params: TStructuredParams): string;
+begin
+  raise EInvalidOpException.Create(CRASH_MESSAGE);
+end;
 
 { TDoublingTool }
 
@@ -276,6 +386,74 @@ begin
   except
     on E: EMCPError do
       Assert.AreEqual(ExpectedCode, E.Code, E.Message);
+  end;
+end;
+
+procedure TToolsManagerTests.AddConstrainedTools;
+begin
+  FManager.AddTool(TConstrainedTextTool.Create);
+  FManager.AddTool(TConstrainedStructuredTool.Create);
+end;
+
+procedure TToolsManagerTests.RecordTool_ArgumentsOnTheSchemaBounds_Run(const ToolName: string);
+begin
+  AddConstrainedTools;
+  const LowestCount = Format(CONSTRAINED_CALL, [ToolName, '{"tag":"abc","count":1,"colour":"red"}']);
+  const HighestCount = Format(CONSTRAINED_CALL, [ToolName, '{"tag":"abc","count":10,"colour":"green"}']);
+
+  for var Request in [LowestCount, HighestCount] do
+  begin
+    const Json = Call(Request, TMCPProtocolEra.Modern);
+    try
+      Assert.IsNull(Json.FindValue(IS_ERROR), Json.ToJSON);
+    finally
+      Json.Free;
+    end;
+  end;
+end;
+
+procedure TToolsManagerTests.RecordTool_ArgumentOutsideTheSchema_IsErrorResultAndDoesNotRun(const ToolName, Arguments: string);
+begin
+  AddConstrainedTools;
+
+  const Json = Call(Format(CONSTRAINED_CALL, [ToolName, Arguments]), TMCPProtocolEra.Modern);
+  try
+    Assert.IsTrue(Json.GetValue<Boolean>(IS_ERROR), Json.ToJSON);
+    Assert.StartsWith('Invalid arguments: ', Json.GetValue<string>(FIRST_TEXT));
+  finally
+    Json.Free;
+  end;
+end;
+
+procedure TToolsManagerTests.UnexpectedException_WithholdsItsMessage;
+begin
+  FManager.AddTool(TCrashingTool.Create);
+
+  const Json = Call(CRASHING_CALL, TMCPProtocolEra.Modern);
+  try
+    const Text = Json.GetValue<string>(FIRST_TEXT);
+
+    Assert.IsTrue(Json.GetValue<Boolean>(IS_ERROR));
+    Assert.IsFalse(Text.Contains(CRASH_MESSAGE), Text);
+    Assert.IsTrue(Text.Contains(TMCPUnexpectedFailure.WITHHELD_TEXT), Text);
+  finally
+    Json.Free;
+  end;
+end;
+
+procedure TToolsManagerTests.UnexpectedException_ExposesItsMessageWhenTheSettingAllowsIt;
+begin
+  FManager.AddTool(TCrashingTool.Create);
+  FManager.ExposeExceptionMessages := True;
+
+  const Json = Call(CRASHING_CALL, TMCPProtocolEra.Modern);
+  try
+    const Text = Json.GetValue<string>(FIRST_TEXT);
+
+    Assert.IsTrue(Json.GetValue<Boolean>(IS_ERROR));
+    Assert.IsTrue(Text.Contains(CRASH_MESSAGE), Text);
+  finally
+    Json.Free;
   end;
 end;
 

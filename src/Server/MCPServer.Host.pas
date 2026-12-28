@@ -143,6 +143,9 @@ begin
   FResourcesManager := TMCPResourcesManager.Create(FSeedFromGlobalRegistry);
   FPromptsManager := TMCPPromptsManager.Create(FSeedFromGlobalRegistry);
   FSubscriptionsManager := TMCPSubscriptionsManager.Create;
+  FSubscriptionsManager.MaxSubscriptions := FSettings.MaxSubscriptions;
+  FToolsManager.ExposeExceptionMessages := FSettings.ExposeExceptionMessages;
+  FResourcesManager.ExposeExceptionMessages := FSettings.ExposeExceptionMessages;
 
   if not FSettings.ExposeDiagnosticsResources then
     HideDiagnosticsResources;
@@ -165,10 +168,11 @@ end;
 procedure TMCPServerHost.BuildTasksManager;
 begin
   if not Assigned(FTaskStore) then
-    FTaskStore := TMCPInMemoryTaskStore.Create;
+    FTaskStore := TMCPInMemoryTaskStore.Create(FSettings.MaxTasks);
 
   FTasksManager := TMCPTasksManager.Create(FTaskStore, FSettings.TaskTtlMs, FSettings.TaskPollIntervalMs,
                                            FSettings.MaxRunningTasks);
+  FTasksManager.ExposeExceptionMessages := FSettings.ExposeExceptionMessages;
   FToolsManager.TaskService := FTasksManager;
   FManagerRegistry.RegisterManager(FTasksManager);
 end;

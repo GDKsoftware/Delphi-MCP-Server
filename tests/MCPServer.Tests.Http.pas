@@ -567,7 +567,7 @@ end;
 procedure THttpTransportTests.BodyTooLarge_Is413;
 begin
   FSettings.MaxRequestBodyBytes := 64;
-  var Reply := Post('{"jsonrpc":"2.0","id":1,"method":"ping","params":{"padding":"' + StringOfChar('x', 100) + '"}}', []);
+  var Reply := Post('{"jsonrpc":"2.0","id":1,"method":"ping","params":{"padding":"' + StringOfChar('x', 40) + '"}}', []);
   Assert.AreEqual(413, Reply.Status);
   Assert.IsTrue(Reply.Body.Contains('-32600'), Reply.Body);
 end;

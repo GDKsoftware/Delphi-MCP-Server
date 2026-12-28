@@ -3,7 +3,8 @@ unit MCPServer.Tests.Settings;
 interface
 
 uses
-  DUnitX.TestFramework;
+  DUnitX.TestFramework,
+  MCPServer.Settings;
 
 type
   [TestFixture]
@@ -11,6 +12,7 @@ type
   private
     FDirectory: string;
     function TempSettingsPath: string;
+    function LoadWithMaxConnections(const Stored: Integer): TMCPSettings;
   public
     [Setup]
     procedure Setup;
@@ -48,6 +50,26 @@ type
     procedure SaveToFile_ReloadedByNewInstance_RoundTripsValues;
 
     [Test]
+    procedure SaveToFile_ReloadedByNewInstance_RoundTripsLimits;
+
+    [Test]
+    procedure LoadFromFile_LimitsOfZero_StayZero;
+
+    [Test]
+    [TestCase('zero is the default limit', '0,256')]
+    [TestCase('one', '1,1')]
+    [TestCase('a positive value is the limit', '7,7')]
+    procedure ConnectionLimit_FromFile_IsLimited(const Stored, ExpectedLimit: Integer);
+
+    [Test]
+    [TestCase('minus one', '-1')]
+    [TestCase('any negative value', '-20')]
+    procedure ConnectionLimit_NegativeInFile_IsUnlimited(const Stored: Integer);
+
+    [Test]
+    procedure ConnectionLimit_FileTheServerWrites_KeepsTheDefaultLimit;
+
+    [Test]
     procedure AllowedOrigins_SecurityOriginsEmpty_FallsBackToCorsOrigins;
 
     [Test]
@@ -68,8 +90,7 @@ implementation
 uses
   System.SysUtils,
   System.IniFiles,
-  System.IOUtils,
-  MCPServer.Settings;
+  System.IOUtils;
 
 { TMCPSettingsTest }
 
@@ -115,7 +136,12 @@ begin
     Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_MAX_JSON_DEPTH, Settings.MaxJsonDepth);
     Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_MAX_CONCURRENT_REQUESTS, Settings.MaxConcurrentRequests);
     Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_REQUEST_STATE_TTL_SECONDS, Settings.RequestStateTtlSeconds);
-    Assert.AreEqual<Integer>(0, Settings.MaxConnections);
+    Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_MAX_CONNECTIONS, Settings.MaxConnections);
+    Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_READ_TIMEOUT_MS, Settings.ReadTimeoutMs);
+    Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_MAX_SUBSCRIPTIONS, Settings.MaxSubscriptions);
+    Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_MAX_TASKS, Settings.MaxTasks);
+    Assert.IsFalse(Settings.AllowUnauthenticatedNetwork);
+    Assert.IsFalse(Settings.ExposeExceptionMessages);
   finally
     Settings.Free;
   end;
@@ -262,6 +288,118 @@ begin
     Assert.AreEqual('alpha,beta', Reloaded.BearerTokens);
     Assert.AreEqual<Integer>(12, Reloaded.MaxJsonDepth);
     Assert.AreEqual<NativeInt>(2, Length(Reloaded.BearerTokenList));
+  finally
+    Reloaded.Free;
+  end;
+end;
+
+procedure TMCPSettingsTest.SaveToFile_ReloadedByNewInstance_RoundTripsLimits;
+begin
+  const SettingsFile = TempSettingsPath;
+
+  const Written = TMCPSettings.Create(SettingsFile, False);
+  try
+    Written.MaxConnections := 7;
+    Written.ReadTimeoutMs := 1234;
+    Written.MaxSubscriptions := 3;
+    Written.MaxTasks := 9;
+    Written.AllowUnauthenticatedNetwork := True;
+    Written.ExposeExceptionMessages := True;
+    Written.SaveToFile;
+  finally
+    Written.Free;
+  end;
+
+  const Reloaded = TMCPSettings.Create(SettingsFile, False);
+  try
+    Assert.AreEqual<Integer>(7, Reloaded.MaxConnections);
+    Assert.AreEqual<Integer>(1234, Reloaded.ReadTimeoutMs);
+    Assert.AreEqual<Integer>(3, Reloaded.MaxSubscriptions);
+    Assert.AreEqual<Integer>(9, Reloaded.MaxTasks);
+    Assert.IsTrue(Reloaded.AllowUnauthenticatedNetwork);
+    Assert.IsTrue(Reloaded.ExposeExceptionMessages);
+  finally
+    Reloaded.Free;
+  end;
+end;
+
+procedure TMCPSettingsTest.LoadFromFile_LimitsOfZero_StayZero;
+begin
+  const SettingsFile = TempSettingsPath;
+
+  const IniFile = TIniFile.Create(SettingsFile);
+  try
+    IniFile.WriteInteger('Server', 'ReadTimeoutMs', 0);
+    IniFile.WriteInteger('Server', 'MaxSubscriptions', 0);
+    IniFile.WriteInteger('Tasks', 'MaxTasks', 0);
+  finally
+    IniFile.Free;
+  end;
+
+  const Settings = TMCPSettings.Create(SettingsFile, False);
+  try
+    Assert.AreEqual<Integer>(0, Settings.ReadTimeoutMs);
+    Assert.AreEqual<Integer>(0, Settings.MaxSubscriptions);
+    Assert.AreEqual<Integer>(0, Settings.MaxTasks);
+  finally
+    Settings.Free;
+  end;
+end;
+
+function TMCPSettingsTest.LoadWithMaxConnections(const Stored: Integer): TMCPSettings;
+begin
+  const SettingsFile = TempSettingsPath;
+
+  const IniFile = TIniFile.Create(SettingsFile);
+  try
+    IniFile.WriteInteger('Server', 'MaxConnections', Stored);
+  finally
+    IniFile.Free;
+  end;
+
+  Result := TMCPSettings.Create(SettingsFile, False);
+end;
+
+procedure TMCPSettingsTest.ConnectionLimit_FromFile_IsLimited(const Stored, ExpectedLimit: Integer);
+begin
+  const Settings = LoadWithMaxConnections(Stored);
+  try
+    var Limit: Integer;
+    const IsLimited = Settings.TryGetConnectionLimit(Limit);
+
+    Assert.IsTrue(IsLimited);
+    Assert.AreEqual<Integer>(ExpectedLimit, Limit);
+  finally
+    Settings.Free;
+  end;
+end;
+
+procedure TMCPSettingsTest.ConnectionLimit_NegativeInFile_IsUnlimited(const Stored: Integer);
+begin
+  const Settings = LoadWithMaxConnections(Stored);
+  try
+    var Limit: Integer;
+    const IsLimited = Settings.TryGetConnectionLimit(Limit);
+
+    Assert.IsFalse(IsLimited);
+  finally
+    Settings.Free;
+  end;
+end;
+
+procedure TMCPSettingsTest.ConnectionLimit_FileTheServerWrites_KeepsTheDefaultLimit;
+begin
+  const SettingsFile = TempSettingsPath;
+  const Written = TMCPSettings.Create(SettingsFile, True);
+  Written.Free;
+
+  const Reloaded = TMCPSettings.Create(SettingsFile, False);
+  try
+    var Limit: Integer;
+    const IsLimited = Reloaded.TryGetConnectionLimit(Limit);
+
+    Assert.IsTrue(IsLimited);
+    Assert.AreEqual<Integer>(TMCPSettings.DEFAULT_MAX_CONNECTIONS, Limit);
   finally
     Reloaded.Free;
   end;

@@ -21,6 +21,7 @@ type
     FTemplates: TList<IMCPResourceTemplate>;
     FLock: TCriticalSection;
     FChangeNotifier: IMCPSubscriptionHub;
+    FExposeExceptionMessages: Boolean;
     FListTtlMs: Integer;
     FListCacheScope: string;
     procedure NotifyListChanged;
@@ -64,6 +65,7 @@ type
     property ListTtlMs: Integer read FListTtlMs write FListTtlMs;
     property ListCacheScope: string read FListCacheScope write FListCacheScope;
     property ChangeNotifier: IMCPSubscriptionHub read FChangeNotifier write FChangeNotifier;
+    property ExposeExceptionMessages: Boolean read FExposeExceptionMessages write FExposeExceptionMessages;
   end;
 
 implementation
@@ -77,6 +79,7 @@ uses
 
 const
   CAPABILITY_NAME = 'resources';
+  MESSAGE_RESOURCE_FAILED = 'Error reading resource: %s';
 
 
 { TMCPResourcesManager }
@@ -458,7 +461,11 @@ begin
       on E: EMCPInputRequired do
         raise;
       on E: Exception do
-        raise EMCPError.InternalError('Error reading resource: ' + E.Message);
+      begin
+        const FailureText = TMCPUnexpectedFailure.TextForClient(E, FExposeExceptionMessages);
+        const ClientText = Format(MESSAGE_RESOURCE_FAILED, [FailureText]);
+        raise EMCPError.InternalError(ClientText);
+      end;
     end;
 
     const IsModern = (Era = TMCPProtocolEra.Modern);

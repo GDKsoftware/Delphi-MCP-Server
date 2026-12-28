@@ -21,12 +21,21 @@ BindAddress=
 ; Optional GET path that answers a JSON document with the endpoint URL and
 ; the protocol versions (the MCP endpoint itself only accepts POST)
 EndpointInfoPath=
-; Larger POST bodies are refused with 413
+; Larger request bodies are refused with 413, whether they arrive with a
+; Content-Length or chunked. The server reads at most twice this size before
+; it answers; a body that continues past that closes the connection
 MaxRequestBodyBytes=4194304
 ; Deeper JSON nesting is refused with 400
 MaxJsonDepth=64
-; Indy connection limit; 0 = unlimited
-MaxConnections=0
+; Connections the server holds at the same time; a connection past the limit
+; is closed at once. 0 = the default of 256, -1 = unlimited
+MaxConnections=256
+; Milliseconds a connection may stay silent while the server waits for a
+; request or for the rest of one; then the connection is closed. 0 = no limit
+ReadTimeoutMs=60000
+; subscriptions/listen streams the server keeps open at the same time; a
+; request past the limit is refused with 429. 0 = unlimited
+MaxSubscriptions=64
 ; Serve logs://recent, logs://{level} and server://status; set 0 on a server
 ; that strangers can reach, the log buffer and status counters are diagnostics
 ExposeDiagnosticsResources=1
@@ -54,6 +63,14 @@ TrustedProxies=
 RequestStateKey=
 ; Seconds a requestState token stays valid
 RequestStateTtlSeconds=600
+; The server refuses to start when it listens beyond loopback without an
+; authorizer ([Auth] BearerTokens or one assigned in code). Set 1 to serve
+; every caller that reaches the port, for example behind a proxy that
+; authenticates
+AllowUnauthenticatedNetwork=0
+; 0 answers an exception the server did not expect with the text "internal
+; error" and writes its message to the log; 1 sends the message to the client
+ExposeExceptionMessages=0
 
 [Auth]
 ; Pre-shared bearer tokens for the HTTP endpoint, comma-separated. Empty = no
@@ -93,6 +110,9 @@ DiscoverTtlMs=0
 Enabled=0
 ; Tool calls the server runs in the background at the same time
 MaxRunningTasks=8
+; Tasks the built-in store holds at the same time; a tool call that would
+; create one more is refused with 429 until a task expires. 0 = unlimited
+MaxTasks=1000
 ; How long a task stays retrievable after it was created (milliseconds); 0 = unlimited
 TtlMs=3600000
 ; Polling interval the server suggests to clients (milliseconds)

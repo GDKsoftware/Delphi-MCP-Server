@@ -169,7 +169,7 @@ begin
     {$IFDEF MSWINDOWS}
     Entry.ThreadID := GetCurrentThreadId;
     {$ELSE}
-    Entry.ThreadID := TThread.CurrentThread.ThreadID;
+    Entry.ThreadID := Cardinal(TThread.CurrentThread.ThreadID);
     {$ENDIF}
 
     FLogs.Add(Entry);
@@ -198,7 +198,7 @@ begin
 
     for i := StartIndex to FLogs.Count - 1 do
     begin
-      Entry := FLogs[i];
+      Entry := FLogs[Integer(i)];
       if (ALevel = '') or (Entry.Level = ALevel) then
       begin
         NewEntry := TLogEntry.Create;

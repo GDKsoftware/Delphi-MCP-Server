@@ -54,7 +54,6 @@ end;
 {$WARN SYMBOL_PLATFORM OFF}
 function TListFilesTool.ExecuteWithParams(const Params: TListFilesParams): string;
 var
-  Attrs: TFileAttributes;
   Files: TStringList;
   FileArray: TStringDynArray;
   FileName: string;
@@ -82,7 +81,7 @@ begin
         {$IFDEF MSWINDOWS}
         if (not Params.IncludeHidden) then
         begin
-          Attrs := TFile.GetAttributes(FileName);
+          const Attrs = TFile.GetAttributes(FileName);
           {$WARN SYMBOL_PLATFORM OFF}
           if (TFileAttribute.faHidden in Attrs) then
             Continue;

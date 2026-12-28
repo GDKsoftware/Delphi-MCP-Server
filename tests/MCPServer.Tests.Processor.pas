@@ -81,6 +81,12 @@ type
 
     [Test]
     procedure ServerFault_IsLoggedAsError;
+
+    [Test]
+    procedure ServerFault_WithholdsTheExceptionMessage;
+
+    [Test]
+    procedure ServerFault_ExposesTheMessageWhenTheSettingAllowsIt;
   end;
 
   [TestFixture]
@@ -199,6 +205,8 @@ const
   META = '"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}';
   FAILING_METHOD = 'probe/fail';
   FAILING_MESSAGE = 'the probe failed';
+  FAILING_REQUEST = '{"jsonrpc":"2.0","id":1,"method":"%s"}';
+  LOGGED_WITHHELD = 'Message withheld from the client: EInvalidOpException: ';
   LOGGED_ANY_REJECTION = '[WARN ] Request rejected';
   LOGGED_REJECTION = LOGGED_ANY_REJECTION + ' (%d): ';
   LOGGED_SERVER_FAULT = '[ERROR] Error processing request: ';
@@ -323,13 +331,42 @@ end;
 
 procedure TProcessorLogLevelTests.ServerFault_IsLoggedAsError;
 begin
-  const RequestJson = Format('{"jsonrpc":"2.0","id":1,"method":"%s"}', [FAILING_METHOD]);
+  const RequestJson = Format(FAILING_REQUEST, [FAILING_METHOD]);
 
   const Outcome = FProcessor.ProcessRequestEx(RequestJson, TMCPTransportHints.None);
 
   AssertErrorCode(Outcome.Body, JSONRPC_INTERNAL_ERROR);
-  Assert.AreEqual(1, FLog.CountOf(LOGGED_SERVER_FAULT + FAILING_MESSAGE), 'a server fault is logged as an error');
+  Assert.AreEqual(1, FLog.CountOf(LOGGED_SERVER_FAULT), 'a server fault is logged as an error');
+  Assert.AreEqual(1, FLog.CountOf(LOGGED_WITHHELD + FAILING_MESSAGE), 'the log keeps the message the client does not get');
   Assert.AreEqual(0, FLog.CountOf(LOGGED_ANY_REJECTION), 'a server fault is not logged as a warning');
+end;
+
+procedure TProcessorLogLevelTests.ServerFault_WithholdsTheExceptionMessage;
+begin
+  const RequestJson = Format(FAILING_REQUEST, [FAILING_METHOD]);
+
+  const Outcome = FProcessor.ProcessRequestEx(RequestJson, TMCPTransportHints.None);
+
+  AssertErrorCode(Outcome.Body, JSONRPC_INTERNAL_ERROR);
+  Assert.IsFalse(Outcome.Body.Contains(FAILING_MESSAGE), Outcome.Body);
+end;
+
+procedure TProcessorLogLevelTests.ServerFault_ExposesTheMessageWhenTheSettingAllowsIt;
+begin
+  const RequestJson = Format(FAILING_REQUEST, [FAILING_METHOD]);
+  const Settings = TMCPSettings.Create('', False);
+  try
+    Settings.ExposeExceptionMessages := True;
+    FProcessor.Settings := Settings;
+
+    const Outcome = FProcessor.ProcessRequestEx(RequestJson, TMCPTransportHints.None);
+
+    AssertErrorCode(Outcome.Body, JSONRPC_INTERNAL_ERROR);
+    Assert.IsTrue(Outcome.Body.Contains(FAILING_MESSAGE), Outcome.Body);
+  finally
+    FProcessor.Settings := nil;
+    Settings.Free;
+  end;
 end;
 
 procedure TProcessorLogLevelTests.AssertErrorCode(const Body: string; const ExpectedCode: Integer);

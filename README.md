@@ -197,6 +197,10 @@ Notifications are delivered synchronously on the thread that causes the
 change, so a subscriber that stops reading can hold up that thread until its
 socket buffer drains.
 
+The server keeps at most `[Server] MaxSubscriptions` (64) subscriptions open;
+a `subscriptions/listen` past that is answered `-32600` (HTTP `429`) and
+succeeds again once another subscription ends.
+
 Assign the manager as `ChangeNotifier` of the tools, prompts and resources
 managers, as `MCPServer.dpr` does, and the `tools`, `prompts` and `resources`
 capabilities announce `listChanged` (and `resources.subscribe`) to modern
@@ -442,7 +446,11 @@ unknown enumeration name is answered as an `isError` result that names the
 parameter. Integer properties are published as `integer`, `TDateTime` as a
 `string` with `format: date-time`, enumerations and sets with their names;
 `[SchemaTitle]`, `[SchemaFormat]`, `[SchemaMinimum]` and `[SchemaMaximum]`
-add the corresponding keywords.
+add the corresponding keywords. The constraints in the schema are enforced as
+well: a number outside `[SchemaMinimum]` or `[SchemaMaximum]`, a string that
+breaks `[SchemaMinLength]`, `[SchemaMaxLength]` or `[SchemaPattern]`, or a
+value that is not in `[SchemaEnum]` is an `isError` result, and the tool does
+not run.
 
 Dates and times travel as ISO 8601 strings in both directions, the shape
 their schema announces:
@@ -823,7 +831,13 @@ end.
 captured variables, and returns an ordinary `IMCPResource` (typically a
 `TMCPResourceBase<T>` with a constructor of your own choosing, since the
 registry never constructs a template's resources itself); `resources/read`
-tries an exact match first, then each registered template in order. See
+tries an exact match first, then each registered template in order. A
+captured variable is client input after percent-decoding: `{var}` stops at a
+`/` in the URI, but its value holds a `/`, a `\` or `..` when the client
+sends `%2F`, `%5C` or `..`. A template that turns a variable into a file
+path resolves it against its base directory and checks the result with
+`TPathBoundary.IsWithin` (`MCPServer.PathBoundary`) before it opens anything.
+See
 `MCPServer.Resource.Samples` (`test://template/{id}/data`) and
 `MCPServer.Resource.Logs` (`logs://{level}`, reusing the existing log
 filtering) for worked examples.
@@ -937,6 +951,7 @@ default; switch it on in `settings.ini`:
 [Tasks]
 Enabled=1
 MaxRunningTasks=8      ; tool calls the server runs in the background at once
+MaxTasks=1000          ; tasks the built-in store holds; one more is refused with 429
 TtlMs=3600000          ; how long a task stays retrievable; 0 = unlimited
 PollIntervalMs=1000    ; polling interval suggested to clients
 ```
@@ -1230,7 +1245,12 @@ consults an authorizer.
 - `[Server] ExposeDiagnosticsResources`: `1` (default) registers `logs://recent`, `logs://{level}` and `server://status`; set `0` on a server that strangers can reach, the log buffer and the status counters are diagnostics.
 - `[CORS] Enabled`: adds the CORS response headers for browser clients; the `Origin` check runs regardless.
 - `[Server] EndpointInfoPath`: optional GET path (for example `/info`) that answers a JSON document with the endpoint URL and the protocol versions. The MCP endpoint itself only accepts POST; GET and DELETE get `405`.
-- `[Server] MaxRequestBodyBytes` (4 MB) and `MaxJsonDepth` (64): larger or deeper requests get `413` or `400`; `MaxConnections`: Indy connection limit, `0` = unlimited.
+- `[Server] MaxRequestBodyBytes` (4 MB) and `MaxJsonDepth` (64): larger or deeper requests get `413` or `400`. The body limit holds for a body with a `Content-Length` and for a chunked one, and the server keeps no byte of a body that is over it. It reads at most twice the limit before it answers `413`; a body that continues past that closes the connection without a response. A request the server refuses on its headers (`Host`, `Origin`, a missing bearer token) gets its `403` or `401` when the body fits the limit, and a closed connection when it does not.
+- `[Server] MaxConnections` (256): connections the server holds at the same time; one more is closed at once. `0` stands for the default of 256, `-1` (any negative value) for unlimited.
+- `[Server] ReadTimeoutMs` (60000): how long a connection may stay silent while the server waits for a request or for the rest of one, then the connection is closed. It bounds each wait, not the request as a whole. `0` = no limit.
+- `[Server] MaxSubscriptions` (64): `subscriptions/listen` streams open at the same time; a request past the limit gets `-32600` with HTTP status `429`. `0` = unlimited.
+- `[Security] AllowUnauthenticatedNetwork` (0): the server refuses to start (`EMCPConfigurationError`) when it listens on an address beyond loopback without an authorizer. Set `[Auth] BearerTokens`, assign an authorizer, or set this key to `1` when something in front of the server authenticates the callers; the server then starts with a warning in the log.
+- `[Security] ExposeExceptionMessages` (0): an exception the server did not expect (anything but `EMCPError`, `EMCPToolError` and `EArgumentException`) is answered with the text `internal error`, and its class and message go to the log. Set `1` to send the message to the client, for example while developing.
 
 ### SSL/TLS Configuration
 

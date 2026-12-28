@@ -33,11 +33,6 @@ uses
   MCPServer.JsonRpcProcessor;
 
 type
-  TMCPDiscardedBody = class(TMemoryStream)
-  public
-    function Write(const Buffer; Count: Longint): Longint; override;
-  end;
-
   TMCPIdHTTPServer = class(TComponent)
   private
     FHTTPServer: TIdHTTPServer;
@@ -56,6 +51,7 @@ type
     FAuthorizer: IMCPAuthorizer;
     procedure ConfigureClientAddressResolver;
     procedure ConfigureSSL;
+    procedure ApplyConnectionLimit;
     procedure ConfigureBindings;
     procedure AddBinding(const IP: string; IPVersion: TIdIPVersion);
     procedure AddDualStackBindings(const IPv4Address, IPv6Address: string);
@@ -67,6 +63,16 @@ type
     function AllowedOrigins: TArray<string>;
     function ValidateOrigin(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo): Boolean;
     function ValidateHost(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo): Boolean;
+    function IsOriginAllowed(Headers: TIdHeaderList): Boolean;
+    function IsHostAllowed(const Host: string): Boolean;
+    function IsBearerHeader(const AuthorizationHeader: string): Boolean;
+    function PassesHeaderChecks(Headers: TIdHeaderList): Boolean;
+    function DeclaredBodyBytes(Headers: TIdHeaderList): Int64;
+    procedure RequireAuthorizerBeyondLoopback;
+    function ListensBeyondLoopback: Boolean;
+    function ReadTimeoutMs: Integer;
+    procedure HandleConnect(Context: TIdContext);
+    procedure HandleConnectionException(Context: TIdContext; Error: Exception);
     procedure ApplyCorsHeaders(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo);
     procedure HandleEndpointInfo(ResponseInfo: TIdHTTPResponseInfo);
     function ConfiguredResourceUri: string;
@@ -89,9 +95,9 @@ type
     procedure SendSse(ResponseInfo: TIdHTTPResponseInfo; const Body: string);
     procedure SendJsonRpcError(ResponseInfo: TIdHTTPResponseInfo; Status, Code: Integer; const Message: string);
     procedure SendMethodNotAllowed(ResponseInfo: TIdHTTPResponseInfo);
-    function HeaderPresent(RequestInfo: TIdHTTPRequestInfo; const Name: string): Boolean;
+    function HeaderPresent(Headers: TIdHeaderList; const Name: string): Boolean;
     procedure CloseSubscriptions;
-    function HeaderValue(RequestInfo: TIdHTTPRequestInfo; const Name: string): string;
+    function HeaderValue(Headers: TIdHeaderList; const Name: string): string;
     function IsListedHeader(const List, Name: string): Boolean;
     procedure HandleCreatePostStream(Context: TIdContext; Headers: TIdHeaderList; var VPostStream: TStream);
     function MaxBodyBytes: Integer;
@@ -123,6 +129,7 @@ uses
   MCPServer.Errors,
   MCPServer.HttpHeaders,
   MCPServer.HttpStream,
+  MCPServer.HttpRequestBody,
   MCPServer.Logger;
 
 const
@@ -150,6 +157,8 @@ const
   ALLOW_HEADER = 'POST, OPTIONS';
 
   HEADER_ORIGIN = 'Origin';
+  HEADER_HOST = 'Host';
+  HEADER_CONTENT_LENGTH = 'Content-Length';
   HEADER_FORWARDED_FOR = 'X-Forwarded-For';
   HEADER_AUTHORIZATION = 'Authorization';
   HEADER_WWW_AUTHENTICATE = 'WWW-Authenticate';
@@ -162,13 +171,13 @@ const
   LOOPBACK_IPV6 = '::1';
   ANY_IPV4 = '0.0.0.0';
   ANY_IPV6 = '::';
+  LOOPBACK_IPV4_PREFIX = '127.';
+  INDY_NO_CONNECTION_LIMIT = 0;
 
-{ TMCPDiscardedBody }
-
-function TMCPDiscardedBody.Write(const Buffer; Count: Longint): Longint;
-begin
-  Result := Count;
-end;
+  MESSAGE_AUTHORIZER_REQUIRED = 'The server listens beyond loopback on %s without an authorizer. Set [Auth] BearerTokens, ' +
+    'assign an authorizer, or set [Security] AllowUnauthenticatedNetwork=1 to serve every caller that reaches the port';
+  MESSAGE_UNAUTHENTICATED_NETWORK = 'Listening beyond loopback on %s without an authorizer: every caller that reaches the port is served';
+  MESSAGE_CONNECTION_CLOSED = 'Connection closed: %s';
 
 { TMCPIdHTTPServer }
 
@@ -186,6 +195,8 @@ begin
   FHTTPServer.OnQuerySSLPort := HandleQuerySSLPort;
   FHTTPServer.OnParseAuthentication := HandleParseAuthentication;
   FHTTPServer.OnCreatePostStream := HandleCreatePostStream;
+  FHTTPServer.OnConnect := HandleConnect;
+  FHTTPServer.OnException := HandleConnectionException;
   FSSLHandler := nil;
 end;
 
@@ -216,7 +227,7 @@ begin
   if Assigned(FSettings) then
   begin
     FPort := Word(FSettings.Port);
-    FHTTPServer.MaxConnections := FSettings.MaxConnections;
+    ApplyConnectionLimit;
 
     if FSettings.SSLEnabled then
       ConfigureSSL;
@@ -227,6 +238,7 @@ begin
 
   FHTTPServer.DefaultPort := FPort;
   ConfigureBindings;
+  RequireAuthorizerBeyondLoopback;
   FHTTPServer.Active := True;
   FActive := True;
 
@@ -367,6 +379,42 @@ begin
   end;
 end;
 
+function TMCPIdHTTPServer.ListensBeyondLoopback: Boolean;
+begin
+  Result := False;
+  for var I := 0 to FHTTPServer.Bindings.Count - 1 do
+  begin
+    const Address = FHTTPServer.Bindings[I].IP;
+    const IsLoopback = (Address.StartsWith(LOOPBACK_IPV4_PREFIX) or (Address = LOOPBACK_IPV6));
+    if not IsLoopback then
+      Exit(True);
+  end;
+end;
+
+procedure TMCPIdHTTPServer.RequireAuthorizerBeyondLoopback;
+begin
+  const IsOpenToTheNetwork = (ListensBeyondLoopback and not Assigned(FAuthorizer));
+  if not IsOpenToTheNetwork then
+    Exit;
+
+  const Addresses = string.Join(', ', BoundAddresses);
+  const IsAccepted = (Assigned(FSettings) and FSettings.AllowUnauthenticatedNetwork);
+  if not IsAccepted then
+    raise EMCPConfigurationError.CreateFmt(MESSAGE_AUTHORIZER_REQUIRED, [Addresses]);
+
+  TLogger.Warning(MESSAGE_UNAUTHENTICATED_NETWORK, [Addresses]);
+end;
+
+procedure TMCPIdHTTPServer.ApplyConnectionLimit;
+begin
+  var Limit: Integer;
+  const IsLimited = FSettings.TryGetConnectionLimit(Limit);
+  if IsLimited then
+    FHTTPServer.MaxConnections := Limit
+  else
+    FHTTPServer.MaxConnections := INDY_NO_CONNECTION_LIMIT;
+end;
+
 procedure TMCPIdHTTPServer.ConfigureSSL;
 begin
   if not TFile.Exists(FSettings.SSLCertFile) then
@@ -421,14 +469,14 @@ begin
   VUseSSL := Assigned(FSettings) and FSettings.SSLEnabled and (APort = FPort);
 end;
 
-function TMCPIdHTTPServer.HeaderPresent(RequestInfo: TIdHTTPRequestInfo; const Name: string): Boolean;
+function TMCPIdHTTPServer.HeaderPresent(Headers: TIdHeaderList; const Name: string): Boolean;
 begin
-  Result := RequestInfo.RawHeaders.IndexOfName(Name) >= 0;
+  Result := Headers.IndexOfName(Name) >= 0;
 end;
 
-function TMCPIdHTTPServer.HeaderValue(RequestInfo: TIdHTTPRequestInfo; const Name: string): string;
+function TMCPIdHTTPServer.HeaderValue(Headers: TIdHeaderList; const Name: string): string;
 begin
-  Result := Trim(RequestInfo.RawHeaders.Values[Name]);
+  Result := Trim(Headers.Values[Name]);
 end;
 
 function TMCPIdHTTPServer.IsListedHeader(const List, Name: string): Boolean;
@@ -448,13 +496,67 @@ begin
     Result := FSettings.MaxRequestBodyBytes;
 end;
 
+function TMCPIdHTTPServer.ReadTimeoutMs: Integer;
+begin
+  Result := TMCPSettings.DEFAULT_READ_TIMEOUT_MS;
+  if Assigned(FSettings) then
+    Result := FSettings.ReadTimeoutMs;
+end;
+
+procedure TMCPIdHTTPServer.HandleConnect(Context: TIdContext);
+begin
+  const Timeout = ReadTimeoutMs;
+  const IsLimited = (Timeout > 0);
+  if IsLimited then
+    Context.Connection.IOHandler.ReadTimeout := Timeout;
+end;
+
+procedure TMCPIdHTTPServer.HandleConnectionException(Context: TIdContext; Error: Exception);
+begin
+  const IsAbandonedBody = (Error is EMCPRequestBodyAbandoned);
+  if IsAbandonedBody then
+    TLogger.Warning(MESSAGE_CONNECTION_CLOSED, [Error.Message]);
+end;
+
+function TMCPIdHTTPServer.DeclaredBodyBytes(Headers: TIdHeaderList): Int64;
+begin
+  const Declared = HeaderValue(Headers, HEADER_CONTENT_LENGTH);
+  Result := StrToInt64Def(Declared, 0);
+end;
+
+// Runs on the headers alone, before the body is read, and refuses only what
+// HandleHTTPRequest refuses as well: that handler writes the response.
+function TMCPIdHTTPServer.PassesHeaderChecks(Headers: TIdHeaderList): Boolean;
+begin
+  const Host = HeaderValue(Headers, HEADER_HOST);
+  const HostIsRefused = ((Host <> '') and not IsHostAllowed(Host));
+  const Authorization = HeaderValue(Headers, HEADER_AUTHORIZATION);
+  const TokenIsMissing = (Assigned(FAuthorizer) and not IsBearerHeader(Authorization));
+
+  Result := (not HostIsRefused and
+             IsOriginAllowed(Headers) and
+             not TokenIsMissing);
+end;
+
+// Called before the body is read, for a body with a Content-Length and for a
+// chunked one. The stream keeps at most StoreLimit bytes and ends the
+// connection when the body continues past ReadLimit.
 procedure TMCPIdHTTPServer.HandleCreatePostStream(Context: TIdContext; Headers: TIdHeaderList;
   var VPostStream: TStream);
 begin
-  const Declared = StrToInt64Def(Headers.Values['Content-Length'], 0);
-  const TooLarge = (Declared > MaxBodyBytes);
-  if TooLarge then
-    VPostStream := TMCPDiscardedBody.Create;
+  const Limit: Int64 = MaxBodyBytes;
+  const IsAdmitted = PassesHeaderChecks(Headers);
+  const Declared = DeclaredBodyBytes(Headers);
+  const FitsTheLimit = (Declared <= Limit);
+
+  var StoreLimit: Int64 := 0;
+  var ReadLimit := Limit;
+  if IsAdmitted then
+    ReadLimit := 2 * Limit;
+  if IsAdmitted and FitsTheLimit then
+    StoreLimit := Limit;
+
+  VPostStream := TMCPRequestBody.Create(StoreLimit, ReadLimit);
 end;
 
 procedure TMCPIdHTTPServer.HandleHTTPRequest(Context: TIdContext;
@@ -532,15 +634,21 @@ begin
       Result := Result + [Entry.Trim];
 end;
 
+function TMCPIdHTTPServer.IsOriginAllowed(Headers: TIdHeaderList): Boolean;
+begin
+  const Origin = HeaderValue(Headers, HEADER_ORIGIN);
+  Result := TMCPOriginPolicy.IsAllowed(Origin, AllowedOrigins);
+end;
+
 function TMCPIdHTTPServer.ValidateOrigin(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo): Boolean;
 begin
-  if not HeaderPresent(RequestInfo, HEADER_ORIGIN) then
+  if not HeaderPresent(RequestInfo.RawHeaders, HEADER_ORIGIN) then
     Exit(True);
 
-  var Origin := HeaderValue(RequestInfo, HEADER_ORIGIN);
+  var Origin := HeaderValue(RequestInfo.RawHeaders, HEADER_ORIGIN);
   ResponseInfo.CustomHeaders.Values['Vary'] := HEADER_ORIGIN;
 
-  if TMCPOriginPolicy.IsAllowed(Origin, AllowedOrigins) then
+  if IsOriginAllowed(RequestInfo.RawHeaders) then
     Exit(True);
 
   const LoggedOrigin = TLogger.ExternalText(Origin);
@@ -549,9 +657,14 @@ begin
   Result := False;
 end;
 
+function TMCPIdHTTPServer.IsHostAllowed(const Host: string): Boolean;
+begin
+  Result := not Assigned(FSettings) or TMCPHostPolicy.IsAllowed(Host, FSettings.AllowedHostList);
+end;
+
 function TMCPIdHTTPServer.ValidateHost(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo): Boolean;
 begin
-  if not Assigned(FSettings) or TMCPHostPolicy.IsAllowed(RequestInfo.Host, FSettings.AllowedHostList) then
+  if IsHostAllowed(RequestInfo.Host) then
     Exit(True);
 
   const LoggedHost = TLogger.ExternalText(RequestInfo.Host);
@@ -565,7 +678,7 @@ begin
   if not Assigned(FSettings) or not FSettings.CorsEnabled then
     Exit;
 
-  var Origin := HeaderValue(RequestInfo, HEADER_ORIGIN);
+  var Origin := HeaderValue(RequestInfo.RawHeaders, HEADER_ORIGIN);
   var AllowAll := False;
   for var Entry in AllowedOrigins do
     if Entry = TMCPOriginPolicy.ALLOW_ALL then
@@ -577,7 +690,7 @@ begin
     ResponseInfo.CustomHeaders.Values[HEADER_ALLOW_ORIGIN] := Origin;
 
   var AllowHeaders := CORS_ALLOW_HEADERS;
-  for var Requested in HeaderValue(RequestInfo, 'Access-Control-Request-Headers').Split([',']) do
+  for var Requested in HeaderValue(RequestInfo.RawHeaders, 'Access-Control-Request-Headers').Split([',']) do
   begin
     const Name = Requested.Trim;
     const IsNew = ((Name <> '') and not IsListedHeader(AllowHeaders, Name));
@@ -696,13 +809,19 @@ begin
   SendJsonRpcError(ResponseInfo, Status, JSONRPC_INVALID_REQUEST, Message);
 end;
 
+function TMCPIdHTTPServer.IsBearerHeader(const AuthorizationHeader: string): Boolean;
+begin
+  Result := (AuthorizationHeader.StartsWith(BEARER_PREFIX, True) and
+             (AuthorizationHeader.Length > BEARER_PREFIX.Length));
+end;
+
 function TMCPIdHTTPServer.TryAuthenticate(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo;
   out Principal: TMCPPrincipal): Boolean;
 begin
   Principal := TMCPPrincipal.None;
   Result := False;
 
-  const Header = HeaderValue(RequestInfo, HEADER_AUTHORIZATION);
+  const Header = HeaderValue(RequestInfo.RawHeaders, HEADER_AUTHORIZATION);
   const IsMissing = (Header = '');
   if IsMissing then
   begin
@@ -710,8 +829,7 @@ begin
     Exit;
   end;
 
-  const IsBearer = (Header.StartsWith(BEARER_PREFIX, True) and (Header.Length > BEARER_PREFIX.Length));
-  if not IsBearer then
+  if not IsBearerHeader(Header) then
   begin
     SendChallenge(ResponseInfo, HTTP_STATUS_BAD_REQUEST,
       TMCPAuthChallenge.InvalidRequest('Only the Bearer scheme is supported'), 'Malformed Authorization header');
@@ -738,11 +856,11 @@ end;
 function TMCPIdHTTPServer.BuildTransportHints(RequestInfo: TIdHTTPRequestInfo): TMCPTransportHints;
 begin
   Result := TMCPTransportHints.ForHttp(
-    HeaderPresent(RequestInfo, MCP_HEADER_PROTOCOL_VERSION), HeaderValue(RequestInfo, MCP_HEADER_PROTOCOL_VERSION));
-  Result.HasMethodHeader := HeaderPresent(RequestInfo, MCP_HEADER_METHOD);
-  Result.MethodHeader := HeaderValue(RequestInfo, MCP_HEADER_METHOD);
-  Result.HasNameHeader := HeaderPresent(RequestInfo, MCP_HEADER_NAME);
-  Result.NameHeader := HeaderValue(RequestInfo, MCP_HEADER_NAME);
+    HeaderPresent(RequestInfo.RawHeaders, MCP_HEADER_PROTOCOL_VERSION), HeaderValue(RequestInfo.RawHeaders, MCP_HEADER_PROTOCOL_VERSION));
+  Result.HasMethodHeader := HeaderPresent(RequestInfo.RawHeaders, MCP_HEADER_METHOD);
+  Result.MethodHeader := HeaderValue(RequestInfo.RawHeaders, MCP_HEADER_METHOD);
+  Result.HasNameHeader := HeaderPresent(RequestInfo.RawHeaders, MCP_HEADER_NAME);
+  Result.NameHeader := HeaderValue(RequestInfo.RawHeaders, MCP_HEADER_NAME);
   Result.ClientAddress := FClientAddressResolver.Resolve(RequestInfo.RemoteIP, ForwardedFor(RequestInfo));
 end;
 
@@ -760,7 +878,7 @@ end;
 
 procedure TMCPIdHTTPServer.EchoLegacySessionId(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo);
 begin
-  var SessionId := HeaderValue(RequestInfo, MCP_HEADER_SESSION_ID);
+  var SessionId := HeaderValue(RequestInfo.RawHeaders, MCP_HEADER_SESSION_ID);
   if (SessionId <> '') and TMCPHeaderValue.IsHeaderSafe(SessionId) and not SessionId.Contains(' ') then
     ResponseInfo.CustomHeaders.Values[MCP_HEADER_SESSION_ID] := SessionId;
 end;
@@ -773,7 +891,7 @@ begin
     Exit;
   TLogger.DebugJson('Request', RequestBody);
 
-  const AcceptsEventStream = TMCPAcceptHeader.Accepts(HeaderValue(RequestInfo, HEADER_ACCEPT), MEDIA_TYPE_EVENT_STREAM);
+  const AcceptsEventStream = TMCPAcceptHeader.Accepts(HeaderValue(RequestInfo.RawHeaders, HEADER_ACCEPT), MEDIA_TYPE_EVENT_STREAM);
   var Hints := BuildTransportHints(RequestInfo);
   Hints.Principal := Principal.Subject;
   Hints.Scopes := Principal.Scopes;
@@ -829,8 +947,8 @@ function TMCPIdHTTPServer.IsBodyWithinLimits(RequestInfo: TIdHTTPRequestInfo; Re
   const Body: string): Boolean;
 begin
   const Limit = MaxBodyBytes;
-  const IsTooLarge = Assigned(RequestInfo.PostStream) and
-    ((RequestInfo.PostStream is TMCPDiscardedBody) or (RequestInfo.PostStream.Size > Limit));
+  const ReceivedBody = RequestInfo.PostStream;
+  const IsTooLarge = ((ReceivedBody is TMCPRequestBody) and TMCPRequestBody(ReceivedBody).IsOverLimit);
   if IsTooLarge then
   begin
     SendJsonRpcError(ResponseInfo, HTTP_PAYLOAD_TOO_LARGE, JSONRPC_INVALID_REQUEST,

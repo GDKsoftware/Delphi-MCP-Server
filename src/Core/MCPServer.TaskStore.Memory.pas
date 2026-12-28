@@ -13,10 +13,12 @@ type
   private
     FTasks: TDictionary<string, TMCPTaskSnapshot>;
     FLock: TCriticalSection;
+    FMaxTasks: Integer;
     procedure PurgeExpired;
 
   public
-    constructor Create;
+    constructor Create; overload;
+    constructor Create(const MaxTasks: Integer); overload;
     destructor Destroy; override;
 
     procedure Add(const Task: TMCPTaskSnapshot);
@@ -28,18 +30,26 @@ type
 implementation
 
 uses
-  MCPServer.Errors;
+  MCPServer.Errors,
+  MCPServer.Settings;
 
 const
   MESSAGE_DUPLICATE_TASK_ID = 'A task with id ''%s'' already exists';
+  MESSAGE_TASK_LIMIT = 'The server holds the maximum of %d tasks';
 
 { TMCPInMemoryTaskStore }
 
 constructor TMCPInMemoryTaskStore.Create;
 begin
+  Create(TMCPSettings.DEFAULT_MAX_TASKS);
+end;
+
+constructor TMCPInMemoryTaskStore.Create(const MaxTasks: Integer);
+begin
   inherited Create;
   FTasks := TDictionary<string, TMCPTaskSnapshot>.Create;
   FLock := TCriticalSection.Create;
+  FMaxTasks := MaxTasks;
 end;
 
 destructor TMCPInMemoryTaskStore.Destroy;
@@ -57,6 +67,14 @@ begin
     const IsDuplicate = FTasks.ContainsKey(Task.TaskId);
     if IsDuplicate then
       raise EMCPError.InternalError(Format(MESSAGE_DUPLICATE_TASK_ID, [Task.TaskId]));
+
+    const IsFull = ((FMaxTasks > 0) and (FTasks.Count >= FMaxTasks));
+    if IsFull then
+    begin
+      const Reason = Format(MESSAGE_TASK_LIMIT, [FMaxTasks]);
+      raise EMCPError.LimitReached(Reason);
+    end;
+
     FTasks.Add(Task.TaskId, Task);
   finally
     FLock.Leave;

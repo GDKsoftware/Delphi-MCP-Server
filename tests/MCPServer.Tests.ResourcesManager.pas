@@ -70,6 +70,9 @@ type
     procedure ReadFailure_IsInternalError;
 
     [Test]
+    procedure ReadFailure_ExposesItsMessageWhenTheSettingAllowsIt;
+
+    [Test]
     procedure Text_ReadsText;
 
     [Test]
@@ -113,6 +116,9 @@ uses
   MCPServer.Errors,
   System.Generics.Collections;
 
+const
+  FAILING_RESOURCE_MESSAGE = 'disk on fire';
+
 { TFailingResource }
 
 constructor TFailingResource.Create;
@@ -125,7 +131,7 @@ end;
 
 function TFailingResource.GetResourceData: TFailingData;
 begin
-  raise EFailingResource.Create('disk on fire');
+  raise EFailingResource.Create(FAILING_RESOURCE_MESSAGE);
 end;
 
 { TEchoResource }
@@ -234,7 +240,24 @@ begin
     on E: EMCPError do
     begin
       Assert.AreEqual(JSONRPC_INTERNAL_ERROR, E.Code);
-      Assert.IsTrue(E.Message.Contains('disk on fire'));
+      Assert.IsFalse(E.Message.Contains(FAILING_RESOURCE_MESSAGE), E.Message);
+      Assert.IsTrue(E.Message.Contains(TMCPUnexpectedFailure.WITHHELD_TEXT), E.Message);
+    end;
+  end;
+end;
+
+procedure TResourcesManagerTests.ReadFailure_ExposesItsMessageWhenTheSettingAllowsIt;
+begin
+  FManager.ExposeExceptionMessages := True;
+
+  try
+    Read('test://failing', TMCPProtocolEra.Modern).Free;
+    Assert.Fail('expected -32603');
+  except
+    on E: EMCPError do
+    begin
+      Assert.AreEqual(JSONRPC_INTERNAL_ERROR, E.Code);
+      Assert.IsTrue(E.Message.Contains(FAILING_RESOURCE_MESSAGE), E.Message);
     end;
   end;
 end;
