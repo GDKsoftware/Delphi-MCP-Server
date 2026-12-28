@@ -81,6 +81,7 @@
         <DCCReference Include="..\src\Server\MCPServer.HttpHeaders.pas"/>
         <DCCReference Include="..\src\Server\MCPServer.HttpStream.pas"/>
         <DCCReference Include="..\src\Server\MCPServer.IdHTTPServer.pas"/>
+        <DCCReference Include="..\src\Server\MCPServer.ClientAddress.pas"/>
         <DCCReference Include="..\src\Protocol\MCPServer.Serializer.pas"/>
         <DCCReference Include="..\src\Protocol\MCPServer.Schema.Generator.pas"/>
         <DCCReference Include="..\src\Protocol\MCPServer.Schema.Validator.pas"/>
@@ -92,6 +93,7 @@
         <DCCReference Include="..\src\Core\MCPServer.TaskHandle.pas"/>
         <DCCReference Include="..\src\Core\MCPServer.TaskStore.Memory.pas"/>
         <DCCReference Include="..\src\Core\MCPServer.Authorization.pas"/>
+        <DCCReference Include="..\src\Core\MCPServer.IpNetwork.pas"/>
         <DCCReference Include="..\src\Core\MCPServer.Registration.pas"/>
         <DCCReference Include="..\src\Core\MCPServer.ManagerRegistry.pas"/>
         <DCCReference Include="..\src\Tools\MCPServer.Tool.Base.pas"/>
@@ -118,6 +120,8 @@
         <DCCReference Include="MCPServer.Tests.Mrtr.pas"/>
         <DCCReference Include="MCPServer.Tests.Subscriptions.pas"/>
         <DCCReference Include="MCPServer.Tests.Authorization.pas"/>
+        <DCCReference Include="MCPServer.Tests.IpNetwork.pas"/>
+        <DCCReference Include="MCPServer.Tests.ClientAddress.pas"/>
         <DCCReference Include="MCPServer.Tests.PromptsManager.pas"/>
         <DCCReference Include="MCPServer.Tests.CompletionManager.pas"/>
         <DCCReference Include="MCPServer.Tests.Marshal.pas"/>

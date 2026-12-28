@@ -370,6 +370,7 @@ type
     function GetPrincipal: string;
     function GetScopes: TArray<string>;
     function GetTaskId: string;
+    function GetClientAddress: string;
 
     function HasClientCapability(const Path: string): Boolean;
     function HasClientExtension(const ExtensionId: string): Boolean;
@@ -402,6 +403,9 @@ type
     property Principal: string read GetPrincipal;
     property Scopes: TArray<string> read GetScopes;
     property TaskId: string read GetTaskId;
+    // The IP address of the HTTP client: the peer of the connection, or what a proxy from
+    // [Security] TrustedProxies forwarded. Empty over stdio.
+    property ClientAddress: string read GetClientAddress;
   end;
 
   IMCPRequestTracker = interface
