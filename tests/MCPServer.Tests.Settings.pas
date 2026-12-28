@@ -248,6 +248,7 @@ begin
     IniFile.WriteString('Server', 'Name', 'from-file');
     IniFile.WriteBool('SSL', 'Enabled', True);
     IniFile.WriteString('Security', 'AllowedHosts', 'localhost:9123');
+    IniFile.WriteString('Security', 'TrustedProxies', '127.0.0.1, 10.0.0.0/8');
   finally
     IniFile.Free;
   end;
@@ -258,6 +259,7 @@ begin
     Assert.AreEqual('from-file', Settings.ServerName);
     Assert.AreEqual('https', Settings.Protocol);
     Assert.AreEqual('localhost:9123', Settings.AllowedHosts);
+    Assert.AreEqual('127.0.0.1|10.0.0.0/8', string.Join('|', Settings.TrustedProxyList));
     Assert.AreEqual('localhost', Settings.Host, 'A key absent from the file keeps its default');
   finally
     Settings.Free;

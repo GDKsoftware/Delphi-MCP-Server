@@ -29,6 +29,7 @@ uses
   MCPServer.Settings,
   MCPServer.Authorization,
   MCPServer.RequestContext,
+  MCPServer.ClientAddress,
   MCPServer.JsonRpcProcessor;
 
 type
@@ -43,10 +44,12 @@ type
     FManagerRegistry: IMCPManagerRegistry;
     FCoreManager: IMCPCapabilityManager;
     FJsonRpcProcessor: TMCPJsonRpcProcessor;
+    FClientAddressResolver: TMCPClientAddressResolver;
     FPort: Word;
     FActive: Boolean;
     FSettings: TMCPSettings;
     FAuthorizer: IMCPAuthorizer;
+    procedure ConfigureClientAddressResolver;
     procedure ConfigureSSL;
     procedure ApplyConnectionLimit;
     procedure ConfigureBindings;
@@ -85,6 +88,7 @@ type
     procedure HandlePostRequest(Context: TIdContext; RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo;
       const Principal: TMCPPrincipal);
     function BuildTransportHints(RequestInfo: TIdHTTPRequestInfo): TMCPTransportHints;
+    function ForwardedFor(RequestInfo: TIdHTTPRequestInfo): string;
     procedure EchoLegacySessionId(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo);
     procedure SendEmpty(ResponseInfo: TIdHTTPResponseInfo; Status: Integer);
     procedure SendJson(ResponseInfo: TIdHTTPResponseInfo; Status: Integer; const Body: string);
@@ -155,6 +159,7 @@ const
   HEADER_ORIGIN = 'Origin';
   HEADER_HOST = 'Host';
   HEADER_CONTENT_LENGTH = 'Content-Length';
+  HEADER_FORWARDED_FOR = 'X-Forwarded-For';
   HEADER_AUTHORIZATION = 'Authorization';
   HEADER_WWW_AUTHENTICATE = 'WWW-Authenticate';
   BEARER_PREFIX = 'Bearer ';
@@ -203,6 +208,7 @@ begin
   if Assigned(FSSLHandler) then
     FSSLHandler.Free;
   FJsonRpcProcessor.Free;
+  FClientAddressResolver.Free;
   inherited;
 end;
 
@@ -216,6 +222,7 @@ begin
 
   FJsonRpcProcessor.Free;
   FJsonRpcProcessor := TMCPJsonRpcProcessor.Create(FManagerRegistry, FSettings);
+  ConfigureClientAddressResolver;
 
   if Assigned(FSettings) then
   begin
@@ -239,6 +246,16 @@ begin
     FPort := FHTTPServer.Bindings[0].Port;
 
   TLogger.Info('MCP Server listening on ' + string.Join(', ', BoundAddresses));
+end;
+
+procedure TMCPIdHTTPServer.ConfigureClientAddressResolver;
+begin
+  var TrustedProxies: TArray<string> := nil;
+  if Assigned(FSettings) then
+    TrustedProxies := FSettings.TrustedProxyList;
+
+  FreeAndNil(FClientAddressResolver);
+  FClientAddressResolver := TMCPClientAddressResolver.Create(TrustedProxies);
 end;
 
 procedure TMCPIdHTTPServer.CloseSubscriptions;
@@ -844,7 +861,19 @@ begin
   Result.MethodHeader := HeaderValue(RequestInfo.RawHeaders, MCP_HEADER_METHOD);
   Result.HasNameHeader := HeaderPresent(RequestInfo.RawHeaders, MCP_HEADER_NAME);
   Result.NameHeader := HeaderValue(RequestInfo.RawHeaders, MCP_HEADER_NAME);
-  Result.RemoteAddress := RequestInfo.RemoteIP;
+  Result.ClientAddress := FClientAddressResolver.Resolve(RequestInfo.RemoteIP, ForwardedFor(RequestInfo));
+end;
+
+// A proxy may add a header line of its own instead of extending the one it got.
+function TMCPIdHTTPServer.ForwardedFor(RequestInfo: TIdHTTPRequestInfo): string;
+begin
+  const Lines = TStringList.Create;
+  try
+    RequestInfo.RawHeaders.Extract(HEADER_FORWARDED_FOR, Lines);
+    Result := string.Join(',', Lines.ToStringArray);
+  finally
+    Lines.Free;
+  end;
 end;
 
 procedure TMCPIdHTTPServer.EchoLegacySessionId(RequestInfo: TIdHTTPRequestInfo; ResponseInfo: TIdHTTPResponseInfo);
