@@ -23,11 +23,12 @@ type
     FTtlSeconds: Integer;
     FKeyIsEphemeral: Boolean;
     function Signature(const Payload: TBytes): TBytes;
-    class function QuotedName(const Value: string): string; static;
     class function CanonicalJson(const Value: TJSONValue): string; static;
     class function CanonicalObject(const Source: TJSONObject): string; static;
     class function MembersByName(const Source: TJSONObject): TArray<TMember>; static;
     class function CanonicalArray(const Source: TJSONArray): string; static;
+    class function CanonicalString(const Value: string): string; static;
+    class function CanonicalCharacter(const Character: Char): string; static;
     class function TryDecodeBase64Url(const Text: string; out Bytes: TBytes): Boolean; static;
   public
     constructor Create(const Key: string; TtlSeconds: Integer = DEFAULT_TTL_SECONDS);
@@ -69,18 +70,11 @@ const
   PAYLOAD_PRINCIPAL = 'p';
   PAYLOAD_STATE = 's';
   EXCLUDED_MEMBERS: array[0..2] of string = ('_meta', 'inputResponses', 'requestState');
+  FIRST_PRINTABLE_ASCII = #32;
+  LAST_ASCII = #127;
+  UNICODE_ESCAPE = '\u%.4X';
 
 { TMCPRequestStateSealer }
-
-class function TMCPRequestStateSealer.QuotedName(const Value: string): string;
-begin
-  const Quoted = TJSONString.Create(Value);
-  try
-    Result := Quoted.ToJSON;
-  finally
-    Quoted.Free;
-  end;
-end;
 
 constructor TMCPRequestStateSealer.Create(const Key: string; TtlSeconds: Integer);
 begin
@@ -125,6 +119,8 @@ begin
     Result := CanonicalObject(TJSONObject(Value))
   else if Value is TJSONArray then
     Result := CanonicalArray(TJSONArray(Value))
+  else if IsJsonString(Value) then
+    Result := CanonicalString(TJSONString(Value).Value)
   else if Assigned(Value) then
     Result := Value.ToJSON
   else
@@ -146,7 +142,7 @@ begin
       if not RepeatsName then
         FirstValueOfName := Members[Index].Value;
 
-      const Name = QuotedName(Members[Index].Name);
+      const Name = CanonicalString(Members[Index].Name);
       const Value = CanonicalJson(FirstValueOfName);
       if not IsFirstMember then
         Parts.Append(',');
@@ -200,6 +196,45 @@ begin
     Result := Parts.ToString;
   finally
     Parts.Free;
+  end;
+end;
+
+// System.JSON writes a slash as \/ up to Delphi 11 and as / from Delphi 12 on. The digest has
+// to be the same on every instance that shares a key, whatever compiler built it, so the
+// escapes of a string are written here.
+class function TMCPRequestStateSealer.CanonicalString(const Value: string): string;
+begin
+  const Text = TStringBuilder.Create;
+  try
+    Text.Append('"');
+    for var Character in Value do
+    begin
+      const Escaped = CanonicalCharacter(Character);
+      Text.Append(Escaped);
+    end;
+    Text.Append('"');
+    Result := Text.ToString;
+  finally
+    Text.Free;
+  end;
+end;
+
+class function TMCPRequestStateSealer.CanonicalCharacter(const Character: Char): string;
+begin
+  case Character of
+    '"' : Result := '\"';
+    '\' : Result := '\\';
+    #8  : Result := '\b';
+    #9  : Result := '\t';
+    #10 : Result := '\n';
+    #12 : Result := '\f';
+    #13 : Result := '\r';
+  else
+    const IsPrintableAscii = ((Character >= FIRST_PRINTABLE_ASCII) and (Character <= LAST_ASCII));
+    if IsPrintableAscii then
+      Result := Character
+    else
+      Result := Format(UNICODE_ESCAPE, [Ord(Character)]);
   end;
 end;
 

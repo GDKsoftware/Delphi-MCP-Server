@@ -354,13 +354,12 @@ begin
   finally
     Ack.Free;
   end;
-  var Changed := False;
-  for var Line in Lines do
-  begin
-    if Line.Contains('"notifications/prompts/list_changed"') then
-      Changed := True;
+  const Changed = FindNotification(Lines, 'notifications/prompts/list_changed');
+  try
+    Assert.IsNotNull(Changed, 'the prompt change reached the subscription');
+  finally
+    Changed.Free;
   end;
-  Assert.IsTrue(Changed, 'the prompt change reached the subscription');
   var Response := GetById(Lines, '9');
   try
     Assert.IsNotNull(Response, 'stdin closing ends the subscription with a response');

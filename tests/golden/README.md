@@ -33,6 +33,12 @@ One JSON file per case in `legacy/`:
   its JSON type name. A string that contains a JSON document is parsed first, so
   resource contents such as `logs://recent` and `server://status` are compared
   structurally.
+- `lineBreaks` lists paths whose string value gets its line breaks written as
+  `\n`, for text the server builds with the line break of its platform.
+- `document` lists paths whose string value holds a JSON document. The string
+  is replaced by the parsed document, so the comparison covers its members and
+  values and not how the document was written; `System.JSON` writes `/` as
+  `\/` up to Delphi 11.
 - Paths are dotted member paths with array indexes; `[*]` matches any index.
   A path must end at an object member.
 - `workingDirectory` (relative to `tests/`) is made current while the request

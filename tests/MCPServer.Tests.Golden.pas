@@ -24,22 +24,29 @@ type
     class function RecordMode: Boolean;
   end;
 
+  TGoldenRules = record
+    Mask: TArray<string>;
+    Shape: TArray<string>;
+    LineBreaks: TArray<string>;
+    Document: TArray<string>;
+  end;
+
   TGoldenNormalizer = class
   private
     class function ReplaceIndexes(const Segment: string): string;
     class function SegmentMatches(const Segment, Pattern: string): Boolean;
     class function ShapeOfString(const Value: string): TJSONValue;
-    class procedure NormalizeObject(const Obj: TJSONObject; const Path: string;
-      const MaskPaths, ShapePaths: TArray<string>);
-    class procedure NormalizeArray(const Arr: TJSONArray; const Path: string;
-      const MaskPaths, ShapePaths: TArray<string>);
+    class function CreateLineFeedString(const Value: TJSONValue; const Path: string): TJSONValue;
+    class function ParseDocument(const Value: TJSONValue; const Path: string): TJSONValue;
+    class procedure NormalizeObject(const Obj: TJSONObject; const Path: string; const Rules: TGoldenRules);
+    class procedure NormalizeArray(const Arr: TJSONArray; const Path: string; const Rules: TGoldenRules);
   public
     const MASK_PLACEHOLDER = '<masked>';
 
     class function PathMatches(const Path, Pattern: string): Boolean;
     class function MatchesAny(const Path: string; const Patterns: TArray<string>): Boolean;
     class function Shape(const Value: TJSONValue): TJSONValue;
-    class procedure Normalize(const Root: TJSONValue; const MaskPaths, ShapePaths: TArray<string>);
+    class procedure Normalize(const Root: TJSONValue; const Rules: TGoldenRules);
   end;
 
   TGoldenCase = class
@@ -47,6 +54,7 @@ type
     FFileName: string;
     FDocument: TJSONObject;
     function ReadStringArray(const Name: string): TArray<string>;
+    function ReadRules: TGoldenRules;
     function GetRequestBody: string;
     function GetWorkingDirectory: string;
     function GetHasExpected: Boolean;
@@ -221,8 +229,25 @@ begin
     Result := TJSONString.Create(Value.ClassName);
 end;
 
-class procedure TGoldenNormalizer.NormalizeObject(const Obj: TJSONObject; const Path: string;
-  const MaskPaths, ShapePaths: TArray<string>);
+class function TGoldenNormalizer.CreateLineFeedString(const Value: TJSONValue; const Path: string): TJSONValue;
+begin
+  const IsString = (Value is TJSONString);
+  if not IsString then
+    raise EGoldenError.CreateFmt('"lineBreaks" path %s is not a string', [Path]);
+
+  const PlatformText = Value.Value;
+  const LineFeedText = PlatformText.Replace(#13#10, #10);
+  Result := TJSONString.Create(LineFeedText);
+end;
+
+class function TGoldenNormalizer.ParseDocument(const Value: TJSONValue; const Path: string): TJSONValue;
+begin
+  Result := TJSONObject.ParseJSONValue(Value.Value);
+  if not Assigned(Result) then
+    raise EGoldenError.CreateFmt('"document" path %s holds no JSON document', [Path]);
+end;
+
+class procedure TGoldenNormalizer.NormalizeObject(const Obj: TJSONObject; const Path: string; const Rules: TGoldenRules);
 begin
   for var Pair in Obj do
   begin
@@ -231,37 +256,40 @@ begin
     if HasPath then
       ChildPath := Path + '.' + ChildPath;
 
-    if MatchesAny(ChildPath, MaskPaths) then
+    if MatchesAny(ChildPath, Rules.Mask) then
       Pair.JsonValue := TJSONString.Create(MASK_PLACEHOLDER)
-    else if MatchesAny(ChildPath, ShapePaths) then
+    else if MatchesAny(ChildPath, Rules.Shape) then
       Pair.JsonValue := Shape(Pair.JsonValue)
+    else if MatchesAny(ChildPath, Rules.LineBreaks) then
+      Pair.JsonValue := CreateLineFeedString(Pair.JsonValue, ChildPath)
+    else if MatchesAny(ChildPath, Rules.Document) then
+      Pair.JsonValue := ParseDocument(Pair.JsonValue, ChildPath)
     else if Pair.JsonValue is TJSONObject then
-      NormalizeObject(TJSONObject(Pair.JsonValue), ChildPath, MaskPaths, ShapePaths)
+      NormalizeObject(TJSONObject(Pair.JsonValue), ChildPath, Rules)
     else if Pair.JsonValue is TJSONArray then
-      NormalizeArray(TJSONArray(Pair.JsonValue), ChildPath, MaskPaths, ShapePaths);
+      NormalizeArray(TJSONArray(Pair.JsonValue), ChildPath, Rules);
   end;
 end;
 
-class procedure TGoldenNormalizer.NormalizeArray(const Arr: TJSONArray; const Path: string;
-  const MaskPaths, ShapePaths: TArray<string>);
+class procedure TGoldenNormalizer.NormalizeArray(const Arr: TJSONArray; const Path: string; const Rules: TGoldenRules);
 begin
   for var I := 0 to Arr.Count - 1 do
   begin
     var ChildPath := Path + '[' + I.ToString + ']';
     var Item := Arr.Items[I];
     if Item is TJSONObject then
-      NormalizeObject(TJSONObject(Item), ChildPath, MaskPaths, ShapePaths)
+      NormalizeObject(TJSONObject(Item), ChildPath, Rules)
     else if Item is TJSONArray then
-      NormalizeArray(TJSONArray(Item), ChildPath, MaskPaths, ShapePaths);
+      NormalizeArray(TJSONArray(Item), ChildPath, Rules);
   end;
 end;
 
-class procedure TGoldenNormalizer.Normalize(const Root: TJSONValue; const MaskPaths, ShapePaths: TArray<string>);
+class procedure TGoldenNormalizer.Normalize(const Root: TJSONValue; const Rules: TGoldenRules);
 begin
   if Root is TJSONObject then
-    NormalizeObject(TJSONObject(Root), '', MaskPaths, ShapePaths)
+    NormalizeObject(TJSONObject(Root), '', Rules)
   else if Root is TJSONArray then
-    NormalizeArray(TJSONArray(Root), '', MaskPaths, ShapePaths);
+    NormalizeArray(TJSONArray(Root), '', Rules);
 end;
 
 { TGoldenCase }
@@ -304,6 +332,14 @@ begin
   end;
 end;
 
+function TGoldenCase.ReadRules: TGoldenRules;
+begin
+  Result.Mask       := ReadStringArray('mask');
+  Result.Shape      := ReadStringArray('shape');
+  Result.LineBreaks := ReadStringArray('lineBreaks');
+  Result.Document   := ReadStringArray('document');
+end;
+
 function TGoldenCase.GetRequestBody: string;
 begin
   var Request := FDocument.GetValue('request');
@@ -341,7 +377,7 @@ begin
     Exit(ResponseBody);
 
   try
-    TGoldenNormalizer.Normalize(Parsed, ReadStringArray('mask'), ReadStringArray('shape'));
+    TGoldenNormalizer.Normalize(Parsed, ReadRules);
     Result := Parsed.Format(INDENTATION);
   finally
     Parsed.Free;
@@ -379,7 +415,7 @@ begin
 
   if Assigned(Parsed) then
   begin
-    TGoldenNormalizer.Normalize(Parsed, ReadStringArray('mask'), ReadStringArray('shape'));
+    TGoldenNormalizer.Normalize(Parsed, ReadRules);
     FDocument.AddPair('expected', Parsed);
   end
   else

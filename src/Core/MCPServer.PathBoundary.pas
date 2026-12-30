@@ -19,8 +19,11 @@ begin
   const NormalizedPath = ExcludeTrailingPathDelimiter(TPath.GetFullPath(Path));
   const NormalizedBase = ExcludeTrailingPathDelimiter(TPath.GetFullPath(BasePath));
 
-  const IsBaseItself = SameText(NormalizedPath, NormalizedBase);
-  const IsInsideBase = NormalizedPath.StartsWith(IncludeTrailingPathDelimiter(NormalizedBase), True);
+  const BaseWithDelimiter = IncludeTrailingPathDelimiter(NormalizedBase);
+  const LeadingPart = NormalizedPath.Substring(0, BaseWithDelimiter.Length);
+
+  const IsBaseItself = SameFileName(NormalizedPath, NormalizedBase);
+  const IsInsideBase = SameFileName(LeadingPart, BaseWithDelimiter);
   Result := (IsBaseItself or IsInsideBase);
 end;
 

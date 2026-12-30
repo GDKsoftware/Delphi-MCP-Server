@@ -7,6 +7,9 @@
       "uri": "project://readme"
     }
   },
+  "lineBreaks": [
+    "result.contents[0].text"
+  ],
   "expected": {
     "jsonrpc": "2.0",
     "id": 15,
@@ -15,7 +18,7 @@
         {
           "uri": "project://readme",
           "mimeType": "text/markdown",
-          "text": "\r\n# Delphi MCP Server\r\n\r\nA Model Context Protocol (MCP) server implementation in Delphi using Indy HTTP Server.\r\n\r\n## Features\r\n- Tools capability with automatic schema generation\r\n- Resources capability for read-only data access\r\n- JSON-RPC 2.0 protocol support\r\n- CORS support for cross-origin requests\r\n\r\n## Building\r\n```bash\r\nbuild.bat\r\n```\r\n\r\n## Running\r\n```bash\r\nWin32\\Debug\\MCPServer.exe\r\n```\r\n\r\n## Testing\r\n```bash\r\nnpx @wong2/mcp-cli --url http://localhost:8080/mcp\r\n```\r\n'"
+          "text": "\n# Delphi MCP Server\n\nA Model Context Protocol (MCP) server implementation in Delphi using Indy HTTP Server.\n\n## Features\n- Tools capability with automatic schema generation\n- Resources capability for read-only data access\n- JSON-RPC 2.0 protocol support\n- CORS support for cross-origin requests\n\n## Building\n```bash\nbuild.bat\n```\n\n## Running\n```bash\nWin32\\Debug\\MCPServer.exe\n```\n\n## Testing\n```bash\nnpx @wong2/mcp-cli --url http://localhost:8080/mcp\n```\n'"
         }
       ]
     }

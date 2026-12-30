@@ -142,6 +142,9 @@ type
     procedure WrongArgumentType_IsErrorResult;
 
     [Test]
+    procedure Calculate_DecimalCommaLocale_WritesDecimalPoint;
+
+    [Test]
     procedure UnknownArgument_IsErrorResult;
 
     [Test]
@@ -503,6 +506,22 @@ begin
     Assert.IsTrue(Json.GetValue<string>('content[0].text').Contains('Parameter "a": expected a number'));
   finally
     Json.Free;
+  end;
+end;
+
+procedure TToolsManagerTests.Calculate_DecimalCommaLocale_WritesDecimalPoint;
+begin
+  const SavedDecimalSeparator = FormatSettings.DecimalSeparator;
+  FormatSettings.DecimalSeparator := ',';
+  try
+    const Json = Call('{"name":"calculate","arguments":{"operation":"add","a":2,"b":3.5}}', TMCPProtocolEra.Legacy);
+    try
+      Assert.AreEqual('2 add 3.5 = 5.5', Json.GetValue<string>('content[0].text'));
+    finally
+      Json.Free;
+    end;
+  finally
+    FormatSettings.DecimalSeparator := SavedDecimalSeparator;
   end;
 end;
 

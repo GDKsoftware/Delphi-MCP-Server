@@ -47,6 +47,9 @@ type
       '{"a":1,"a":2,"b":{"k":"v","k":"w"}}|0dd6bcf2293a6f47bd6aeb26eeb27f60dc3369184da486f12472d6dcd638347d', '|')]
     [TestCase('names in ordinal order',
       '{"b":1,"A":2,"a":3,"~":4,"aa":5,"a/b":[]}|804337b4fc2dae4315c75f3928025d65c2077af11d22fe2c4ebf5e4b85bcf300', '|')]
+    [TestCase('control characters, a backslash before a slash and characters beyond ASCII',
+      '{"p/q\u0001":"\u0000\u000b\u001f \b\f\n\r\t\"\\/~\u007f\u0080\u00eb\u20ac\ud83d\ude00"}' +
+      '|9a256ca3d1662f2e62b2a1d28e016362546cea52a0e9966fc23b3e2305b2ebe2', '|')]
     procedure DigestOf_KnownParams_KeepsItsDigest(const ParamsJson, Expected: string);
 
     [Test]

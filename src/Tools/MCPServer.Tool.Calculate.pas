@@ -79,9 +79,10 @@ begin
     Exit;
   end;
 
-  Result := Format('%s %s %s = %g', [
-    FloatToStr(Params.A), Params.Operation, FloatToStr(Params.B), ResultValue
-  ]);
+  const Invariant = TFormatSettings.Invariant;
+  const LeftOperand = FloatToStr(Params.A, Invariant);
+  const RightOperand = FloatToStr(Params.B, Invariant);
+  Result := Format('%s %s %s = %g', [LeftOperand, Params.Operation, RightOperand, ResultValue], Invariant);
 end;
 
 initialization
