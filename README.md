@@ -60,6 +60,8 @@ build.bat
 
 For the IDE and for the Linux64 build, open `src/MCPServer.D11.dproj` (tests: `tests/MCPServerTests.D11.dproj`) instead of the Athens project files. They carry the same units and settings, write their output to a separate `D11` subdirectory, and exist because Alexandria will not load a `ProjectVersion 20.3` project file.
 
+A server built with Alexandria writes every `/` in a JSON string as `\/`, the way its `System.JSON` escapes it. Both forms are valid JSON and a client reads the same value from them.
+
 ## Installation
 
 ### For Standalone Usage

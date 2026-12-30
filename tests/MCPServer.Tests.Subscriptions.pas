@@ -370,7 +370,12 @@ begin
 
   var Messages := FSink.Messages;
   Assert.AreEqual(2, Integer(Length(Messages)), string.Join(' | ', Messages));
-  Assert.IsTrue(Messages[1].Contains(MCP_METHOD_NOTIFICATIONS_PROMPTS_LIST_CHANGED), Messages[1]);
+  const Changed = Parse(Messages[1]);
+  try
+    Assert.AreEqual(MCP_METHOD_NOTIFICATIONS_PROMPTS_LIST_CHANGED, Changed.GetValue<string>('method'));
+  finally
+    Changed.Free;
+  end;
 end;
 
 procedure TSubscriptionsTests.Listen_Cancel_EndsTheWait;

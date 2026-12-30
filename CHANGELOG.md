@@ -363,6 +363,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The `calculate` tool writes its numbers with a decimal point whatever the
+  regional settings of the server are. It followed those settings, so a
+  server with a decimal comma answered `2 add 3,5 = 5,5`.
 - `[Server] MaxRequestBodyBytes` holds for every request body, chunked ones
   included, and is applied while the body arrives: the server keeps nothing
   of a body that is over the limit (`MCPServer.HttpRequestBody`), reads at
@@ -536,6 +539,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `TPathBoundary.IsWithin` compares paths with the case sensitivity of the
+  platform: case-sensitive on Linux, case-insensitive on Windows.
+- The digest of `params` that binds a `requestState` to its request is the
+  same whichever Delphi version built the server. It took the escapes of a
+  string from `System.JSON`, which writes `/` as `\/` up to Delphi 11 and as
+  `/` from Delphi 12 on, so among instances that share a `RequestStateKey` one
+  built with Delphi 11 rejected the retry of a request with a `/` in a name or
+  string value when the token came from one built with Delphi 12 or later, and
+  the other way round. `TMCPRequestStateSealer` writes those escapes itself;
+  the digest of a given `params` on Delphi 12 and later stays what it was.
+- The test suite passes on Linux64 and when built with Delphi 11. It compared
+  raw response text that held a `/`, a Windows path separator, the line break
+  of Windows and a decimal comma. Golden case files take `lineBreaks` and
+  `document` for text that differs per platform or compiler (see
+  `tests/golden/README.md`).
 - `TLogger.ExternalText` also replaces C1 control characters (NEL included), the line and paragraph separators U+2028 and U+2029, format characters such as the bidi embeddings, overrides and isolates and the zero-width characters, the other Unicode default-ignorable code points (variation selectors, Hangul fillers, tag characters) and an unpaired surrogate. A client could otherwise start a new line in a log viewer that breaks on U+2028, or reorder or hide part of a logged value. The error message of a failed task and of a failed stdio subscription goes through `ExternalText` as well.
 - The signature of a `requestState` is checked before the digest of `params` is computed, so a token that does not verify costs no work on `params`, and the digest sorts the members of an object once instead of looking every name up again, which took time quadratic in the number of members. The digest of a given `params` is the same as before. `TMCPRequestStateSealer.Open` has an overload that takes the digest as a function.
 - A request method that arrives without an `id` (`tools/list`, `tools/call`, `resources/read`, `initialize`, `ping`, ...) is not run. The processor handed every message without an `id` to the manager of its method and dropped what came back, so the `TJSONObject` with the result was never freed. Only a method that starts with `notifications/` runs as a notification; the answer to both is still `202` with an empty body, and an object a notification handler returns is freed.

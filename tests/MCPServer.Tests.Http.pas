@@ -49,6 +49,9 @@ type
     function Url(const Path: string): string;
     function Send(const Method, Path, Body: string; const Headers: array of string): THttpReply;
     function Post(const Body: string; const Headers: array of string): THttpReply;
+    function EventJson(const Event: string): TJSONObject;
+    function HasEvent(const StreamBody, Method: string): Boolean;
+    function SubscriptionIdOf(const Message: TJSONObject; const MetaPath: string): string;
   public
     [Setup]
     procedure Setup;
@@ -221,6 +224,8 @@ const
   MODERN_VERSION_HEADER = 'MCP-Protocol-Version: 2026-07-28';
   MODERN_META = TMCPTestMeta.MODERN_MEMBER;
   LEGACY_PING = '{"jsonrpc":"2.0","id":1,"method":"ping"}';
+  EVENT_SEPARATOR = #10#10;
+  EVENT_DATA_FIELD = 'data: ';
   AUTHORIZATION_SERVER = 'https://auth.example';
   STATIC_TOKEN = 's3cret';
   NESTED_RESOURCE_URI = 'https://catalog.example/tenant/mcp';
@@ -358,6 +363,44 @@ end;
 function THttpTransportTests.Post(const Body: string; const Headers: array of string): THttpReply;
 begin
   Result := Send('POST', '/mcp', Body, Headers);
+end;
+
+function THttpTransportTests.EventJson(const Event: string): TJSONObject;
+begin
+  const DataStart = Event.IndexOf(EVENT_DATA_FIELD);
+  const HasData = (DataStart >= 0);
+  Assert.IsTrue(HasData, Event);
+
+  const Data = Event.Substring(DataStart + Length(EVENT_DATA_FIELD));
+  Result := TMCPTestJson.ParseObject(Data);
+end;
+
+function THttpTransportTests.HasEvent(const StreamBody, Method: string): Boolean;
+begin
+  Result := False;
+  const Events = StreamBody.Split([EVENT_SEPARATOR], TStringSplitOptions.ExcludeEmpty);
+  for var Event in Events do
+  begin
+    const Message = EventJson(Event);
+    try
+      const SentMethod = Message.GetValue('method');
+      const IsMatch = (IsJsonString(SentMethod) and (SentMethod.Value = Method));
+      if IsMatch then
+        Result := True;
+    finally
+      Message.Free;
+    end;
+  end;
+end;
+
+function THttpTransportTests.SubscriptionIdOf(const Message: TJSONObject; const MetaPath: string): string;
+begin
+  const Meta = Message.FindValue(MetaPath);
+  Assert.IsTrue(Meta is TJSONObject, MetaPath);
+
+  const Id = TJSONObject(Meta).GetValue(MCP_META_SUBSCRIPTION_ID);
+  Assert.IsTrue(IsJsonString(Id), MCP_META_SUBSCRIPTION_ID);
+  Result := Id.Value;
 end;
 
 procedure THttpTransportTests.Notification_Is202WithEmptyBody;
@@ -661,12 +704,17 @@ begin
   Assert.IsTrue(Reply.Header('Content-Type').StartsWith('text/event-stream'), Reply.Header('Content-Type'));
   Assert.AreEqual('no', Reply.Header('X-Accel-Buffering'));
 
-  var Events := Reply.Body.Split([#10#10], TStringSplitOptions.ExcludeEmpty);
+  var Events := Reply.Body.Split([EVENT_SEPARATOR], TStringSplitOptions.ExcludeEmpty);
   Assert.IsTrue(Length(Events) >= 3, Reply.Body);
   for var I := 0 to High(Events) - 1 do
   begin
-    Assert.IsTrue(Events[I].Contains('"method":"notifications/progress"'), Events[I]);
-    Assert.IsTrue(Events[I].Contains('"progressToken":"p1"'), Events[I]);
+    const Notification = EventJson(Events[I]);
+    try
+      Assert.AreEqual('notifications/progress', Notification.GetValue<string>('method'), Events[I]);
+      Assert.AreEqual('p1', Notification.GetValue<string>('params.progressToken'), Events[I]);
+    finally
+      Notification.Free;
+    end;
   end;
   Assert.IsTrue(Events[High(Events)].Contains('"id":9'), Events[High(Events)]);
   Assert.IsTrue(Events[High(Events)].Contains('Completed 3 steps'), Events[High(Events)]);
@@ -678,9 +726,9 @@ begin
     + '"arguments":{"steps":2,"stepMs":10},"_meta":{"progressToken":"p1"}}}', []);
   Assert.AreEqual(200, Reply.Status);
   Assert.IsTrue(Reply.Header('Content-Type').StartsWith('application/json'), Reply.Header('Content-Type'));
-  Assert.IsFalse(Reply.Body.Contains('notifications/progress'), Reply.Body);
   var Json := Reply.Json;
   try
+    Assert.IsNull(Json.GetValue('method'), Reply.Body);
     Assert.AreEqual('Completed 2 steps', Json.GetValue<string>('result.content[0].text'));
   finally
     Json.Free;
@@ -695,13 +743,13 @@ begin
   var Silent := Post(Format(CALL, ['']),
     ['Accept: application/json, text/event-stream', MODERN_VERSION_HEADER, 'Mcp-Method: tools/call', 'Mcp-Name: test_logging_tool']);
   Assert.AreEqual(200, Silent.Status);
-  Assert.IsFalse(Silent.Body.Contains('notifications/message'), Silent.Body);
+  Assert.IsFalse(HasEvent(Silent.Body, 'notifications/message'), Silent.Body);
   Assert.IsTrue(Silent.Body.Contains('"resultType":"complete"'), Silent.Body);
 
   var Verbose := Post(Format(CALL, [',"io.modelcontextprotocol/logLevel":"error"']),
     ['Accept: application/json, text/event-stream', MODERN_VERSION_HEADER, 'Mcp-Method: tools/call', 'Mcp-Name: test_logging_tool']);
   Assert.AreEqual(200, Verbose.Status);
-  var Events := Verbose.Body.Split([#10#10], TStringSplitOptions.ExcludeEmpty);
+  var Events := Verbose.Body.Split([EVENT_SEPARATOR], TStringSplitOptions.ExcludeEmpty);
   Assert.AreEqual(5, Integer(Length(Events)), Verbose.Body);
   Assert.IsTrue(Events[0].Contains('"level":"error"'), Events[0]);
   Assert.IsFalse(Verbose.Body.Contains('"level":"warning"'), Verbose.Body);
@@ -715,9 +763,9 @@ begin
     + '"io.modelcontextprotocol/logLevel":"info"}}}',
     ['Accept: application/json, text/event-stream', MODERN_VERSION_HEADER, 'Mcp-Method: tools/call', 'Mcp-Name: test_streaming_elicitation']);
   Assert.AreEqual(200, Reply.Status);
-  var Events := Reply.Body.Split([#10#10], TStringSplitOptions.ExcludeEmpty);
+  var Events := Reply.Body.Split([EVENT_SEPARATOR], TStringSplitOptions.ExcludeEmpty);
   Assert.AreEqual(2, Integer(Length(Events)), Reply.Body);
-  Assert.IsTrue(Events[0].Contains('notifications/message'), Events[0]);
+  Assert.IsTrue(HasEvent(Events[0], 'notifications/message'), Events[0]);
   Assert.IsTrue(Events[1].Contains('"resultType":"input_required"'), Events[1]);
   Assert.IsTrue(Events[1].Contains('"confirm"'), Events[1]);
 end;
@@ -729,7 +777,7 @@ begin
     + '"io.modelcontextprotocol/logLevel":"info"}}}',
     ['Accept: application/json, text/event-stream', MODERN_VERSION_HEADER, 'Mcp-Method: tools/call', 'Mcp-Name: test_streaming_elicitation']);
   Assert.AreEqual(200, Reply.Status, 'the stream was already open when the -32021 error arose');
-  var Events := Reply.Body.Split([#10#10], TStringSplitOptions.ExcludeEmpty);
+  var Events := Reply.Body.Split([EVENT_SEPARATOR], TStringSplitOptions.ExcludeEmpty);
   Assert.AreEqual(2, Integer(Length(Events)), Reply.Body);
   Assert.IsTrue(Events[1].Contains('"code":-32021'), Events[1]);
 end;
@@ -760,19 +808,28 @@ begin
 
   var Reply := Listener.Value;
   Assert.AreEqual(200, Reply.Status);
-  var Events := Reply.Body.Split([#10#10], TStringSplitOptions.ExcludeEmpty);
+  var Events := Reply.Body.Split([EVENT_SEPARATOR], TStringSplitOptions.ExcludeEmpty);
   Assert.AreEqual(4, Integer(Length(Events)), Reply.Body);
-  Assert.IsTrue(Events[0].Contains('"method":"notifications/subscriptions/acknowledged"'), Events[0]);
-  Assert.IsTrue(Events[0].Contains('"toolsListChanged":true'), Events[0]);
-  Assert.IsTrue(Events[0].Contains('"resourceSubscriptions":["test://static-text"]'), Events[0]);
-  Assert.IsTrue(Events[0].Contains('"io.modelcontextprotocol/subscriptionId":"sub-1"'), Events[0]);
-  Assert.IsTrue(Events[1].Contains('"method":"notifications/tools/list_changed"'), Events[1]);
-  Assert.IsTrue(Events[2].Contains('"method":"notifications/resources/updated"'), Events[2]);
-  Assert.IsTrue(Events[2].Contains('"uri":"test://static-text"'), Events[2]);
-  Assert.IsFalse(Reply.Body.Contains('prompts/list_changed'), 'not requested');
-  Assert.IsTrue(Events[3].Contains('"id":"sub-1"'), Events[3]);
-  Assert.IsTrue(Events[3].Contains('"resultType":"complete"'), Events[3]);
-  Assert.IsTrue(Events[3].Contains('"io.modelcontextprotocol/subscriptionId":"sub-1"'), Events[3]);
+  const Ack = EventJson(Events[0]);
+  const Updated = EventJson(Events[2]);
+  const Completed = EventJson(Events[3]);
+  try
+    Assert.AreEqual('notifications/subscriptions/acknowledged', Ack.GetValue<string>('method'), Events[0]);
+    Assert.IsTrue(Ack.GetValue<Boolean>('params.notifications.toolsListChanged'), Events[0]);
+    Assert.AreEqual('test://static-text', Ack.GetValue<string>('params.notifications.resourceSubscriptions[0]'), Events[0]);
+    Assert.AreEqual('sub-1', SubscriptionIdOf(Ack, 'params._meta'), Events[0]);
+    Assert.IsTrue(HasEvent(Events[1], 'notifications/tools/list_changed'), Events[1]);
+    Assert.AreEqual('notifications/resources/updated', Updated.GetValue<string>('method'), Events[2]);
+    Assert.AreEqual('test://static-text', Updated.GetValue<string>('params.uri'), Events[2]);
+    Assert.IsFalse(HasEvent(Reply.Body, 'notifications/prompts/list_changed'), 'not requested');
+    Assert.AreEqual('sub-1', Completed.GetValue<string>('id'), Events[3]);
+    Assert.AreEqual('complete', Completed.GetValue<string>('result.resultType'), Events[3]);
+    Assert.AreEqual('sub-1', SubscriptionIdOf(Completed, 'result._meta'), Events[3]);
+  finally
+    Ack.Free;
+    Updated.Free;
+    Completed.Free;
+  end;
 end;
 
 procedure THttpTransportTests.Listen_WithoutEventStreamAccept_IsInvalidRequest;

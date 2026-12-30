@@ -114,7 +114,8 @@ implementation
 uses
   System.Threading,
   MCPServer.Errors,
-  System.Generics.Collections;
+  System.Generics.Collections,
+  MCPServer.Tests.Support;
 
 const
   FAILING_RESOURCE_MESSAGE = 'disk on fire';
@@ -391,7 +392,13 @@ procedure TResourcesManagerTests.Read_ViaTemplate_PercentDecodes_KeepsPlusLitera
 begin
   var Json := Read('echo://a%20b+c%2Fd', TMCPProtocolEra.Modern);
   try
-    Assert.AreEqual('{"value":"a b+c/d"}', Json.GetValue<string>('contents[0].text'));
+    const Text = Json.GetValue<string>('contents[0].text');
+    const Echoed = TMCPTestJson.ParseObject(Text);
+    try
+      Assert.AreEqual('a b+c/d', Echoed.GetValue<string>('value'));
+    finally
+      Echoed.Free;
+    end;
   finally
     Json.Free;
   end;

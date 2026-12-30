@@ -10,6 +10,7 @@ type
   TPathBoundaryTest = class
   private
     FBase: string;
+    function BaseInOtherCase: string;
   public
     [Setup]
     procedure Setup;
@@ -31,6 +32,22 @@ type
 
     [Test]
     procedure IsWithin_UnrelatedDirectory_ReturnsFalse;
+
+    {$IFDEF LINUX}
+    [Test]
+    procedure IsWithin_BaseInOtherCase_OnLinux_ReturnsFalse;
+
+    [Test]
+    procedure IsWithin_ChildOfBaseInOtherCase_OnLinux_ReturnsFalse;
+    {$ENDIF}
+
+    {$IFDEF MSWINDOWS}
+    [Test]
+    procedure IsWithin_BaseInOtherCase_OnWindows_ReturnsTrue;
+
+    [Test]
+    procedure IsWithin_ChildOfBaseInOtherCase_OnWindows_ReturnsTrue;
+    {$ENDIF}
   end;
 
 implementation
@@ -43,6 +60,11 @@ uses
 procedure TPathBoundaryTest.Setup;
 begin
   FBase := TPath.Combine(TPath.GetTempPath, 'mcp-server');
+end;
+
+function TPathBoundaryTest.BaseInOtherCase: string;
+begin
+  Result := TPath.Combine(TPath.GetTempPath, 'MCP-Server');
 end;
 
 procedure TPathBoundaryTest.IsWithin_BaseItself_ReturnsTrue;
@@ -73,7 +95,8 @@ end;
 
 procedure TPathBoundaryTest.IsWithin_ParentTraversal_ReturnsFalse;
 begin
-  const Traversal = TPath.Combine(FBase, '..\other');
+  const SiblingOfBase = TPath.Combine('..', 'other');
+  const Traversal = TPath.Combine(FBase, SiblingOfBase);
 
   Assert.IsFalse(TPathBoundary.IsWithin(Traversal, FBase));
 end;
@@ -84,5 +107,37 @@ begin
 
   Assert.IsFalse(TPathBoundary.IsWithin(Unrelated, FBase));
 end;
+
+{$IFDEF LINUX}
+procedure TPathBoundaryTest.IsWithin_BaseInOtherCase_OnLinux_ReturnsFalse;
+begin
+  const OtherDirectory = BaseInOtherCase;
+
+  Assert.IsFalse(TPathBoundary.IsWithin(OtherDirectory, FBase), 'On Linux a name in another case is another directory');
+end;
+
+procedure TPathBoundaryTest.IsWithin_ChildOfBaseInOtherCase_OnLinux_ReturnsFalse;
+begin
+  const Child = TPath.Combine(BaseInOtherCase, 'data');
+
+  Assert.IsFalse(TPathBoundary.IsWithin(Child, FBase));
+end;
+{$ENDIF}
+
+{$IFDEF MSWINDOWS}
+procedure TPathBoundaryTest.IsWithin_BaseInOtherCase_OnWindows_ReturnsTrue;
+begin
+  const SameDirectory = BaseInOtherCase;
+
+  Assert.IsTrue(TPathBoundary.IsWithin(SameDirectory, FBase), 'On Windows a name in another case is the same directory');
+end;
+
+procedure TPathBoundaryTest.IsWithin_ChildOfBaseInOtherCase_OnWindows_ReturnsTrue;
+begin
+  const Child = TPath.Combine(BaseInOtherCase, 'data');
+
+  Assert.IsTrue(TPathBoundary.IsWithin(Child, FBase));
+end;
+{$ENDIF}
 
 end.
