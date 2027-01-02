@@ -5,6 +5,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-02
+
 ### Added
 
 - Limits on what one client can hold open, each with a settings key:
